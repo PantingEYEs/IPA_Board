@@ -1,0 +1,167 @@
+package com.example.ipa_board
+
+import android.graphics.Color
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.FrameLayout
+import androidx.test.core.app.ActivityScenario
+import android.widget.LinearLayout
+import androidx.test.platform.app.InstrumentationRegistry
+import com.example.ipa_board.ime.Candidate
+import com.example.ipa_board.ime.ImeChromeView
+import org.junit.Assert.*
+import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+class SplitKeyboardRenderingTest {
+    private fun measure(view: View, width: Int, height: Int) {
+        view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+        view.layout(0, 0, width, height)
+    }
+
+    private fun tap(view: View, x: Int) {
+        val now = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(now, now, action, x.toFloat(), 10f, 0)
+            try { view.dispatchTouchEvent(event) } finally { event.recycle() }
+        }
+    }
+
+    @Test fun clippedViewsMatchPhysicalHitBoundsAndBlankUpperKeysDoNotPassThrough() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            val context = instrumentation.targetContext
+            val host = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutDirection = View.LAYOUT_DIRECTION_RTL
+            }
+            val row = RowLayout(1f, listOf(
+                KeySlot(1f, "a", multifunctionMode = MultifunctionMode.POPUP),
+                KeySlot(1f, "", multifunctionMode = MultifunctionMode.POPUP)
+            ))
+            val split = SplitLayoutConfig(enabled = true, thresholdDp = 150.0, layers = listOf(
+                SplitLayer(SplitPosition.LEFT, widthDp = 120.0),
+                SplitLayer(SplitPosition.CENTER, widthDp = 80.0).withCrop(40.0, 80.0, 80.0)
+            ))
+            val layout = KeyboardLayout("Overlap", listOf(row), split = split)
+            val clicks = mutableListOf<Int>()
+            for (showGrid in listOf(true, false)) {
+                clicks.clear()
+                // Miniature is measured in pixels; geometry and threshold use the target width.
+                KeyboardRenderer.render(context, host, layout, 60, Color.WHITE, showGrid = showGrid,
+                    splitReferenceWidthDp = 190f) { _, column, _ -> clicks += column }
+                measure(host, 380, 60)
+                val keys = host.getChildAt(0) as ViewGroup
+                assertEquals(2, keys.childCount)
+                val lower = keys.getChildAt(0)
+                val upper = keys.getChildAt(1)
+                assertEquals(0 to 150, lower.left to lower.right)
+                assertEquals(150 to 230, upper.left to upper.right)
+                assertEquals("Row 1, key 2: unassigned", upper.contentDescription)
+                // The two lower remnants of key 2 were tested independently. Only the left
+                // side contained a surviving neighbour; the right-hand gap stays empty.
+                for (x in listOf(1, 149, 150, 229, 230, 239, 379)) tap(host, x)
+                assertEquals(listOf(0, 0, 1, 1), clicks)
+            }
+            // The page's ordinary binding editor must continue to expose all original keys.
+            KeyboardRenderer.render(context, host, layout, 60, Color.WHITE, useSplit = false)
+            measure(host, 380, 60)
+            val ordinary = host.getChildAt(0) as ViewGroup
+            assertEquals(2, ordinary.childCount)
+            assertEquals(190, ordinary.getChildAt(0).width)
+            assertEquals(190, ordinary.getChildAt(1).width)
+        }
+    }
+
+    @Test fun resizingAnAttachedSplitKeyStopsItsRepeatAndDismissesItsPreview() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val repeats = AtomicInteger()
+        val taps = AtomicInteger()
+        val repeated = CountDownLatch(2)
+        lateinit var host: LinearLayout
+        lateinit var first: KeyPreviewFrameLayout
+        lateinit var down: MotionEvent
+        ActivityScenario.launch(SettingsActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val density = activity.resources.displayMetrics.density
+                val root = FrameLayout(activity)
+                host = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+                root.addView(host, FrameLayout.LayoutParams((200 * density).toInt(), 100, android.view.Gravity.CENTER))
+                activity.setContentView(root)
+                val page = KeyboardLayout("Hold", listOf(RowLayout(1f, listOf(
+                    KeySlot(1f, "a", longPressAction = KeyAction.REPEAT_BACKSPACE)))),
+                    split = SplitLayoutConfig(enabled = true, thresholdDp = 150.0, layers = listOf(SplitLayer())))
+                KeyboardRenderer.render(activity, host, page, 100, Color.WHITE, showKeyPreview = true,
+                    onKeyLongItemClick = { _, _, _, _ -> repeats.incrementAndGet(); repeated.countDown() },
+                    onKeyClick = { _, _, _ -> taps.incrementAndGet() })
+            }
+            instrumentation.waitForIdleSync()
+            scenario.onActivity {
+                first = (host.getChildAt(0) as ViewGroup).getChildAt(0) as KeyPreviewFrameLayout
+                val now = SystemClock.uptimeMillis()
+                down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, 12f, 12f, 0)
+                assertTrue(host.dispatchTouchEvent(down))
+            }
+            try {
+                assertTrue("The attached Split key must repeat before resizing", repeated.await(4, TimeUnit.SECONDS))
+                scenario.onActivity { activity ->
+                    assertTrue(first.repeatingHold)
+                    assertNotNull(first.visiblePopupContent)
+                    host.layoutParams = host.layoutParams.apply { width = (100 * activity.resources.displayMetrics.density).toInt() }
+                }
+                instrumentation.waitForIdleSync()
+                val after = repeats.get()
+                scenario.onActivity {
+                    assertFalse(first.isAttachedToWindow)
+                    assertNull(first.visiblePopupContent)
+                    assertFalse(first.repeatingHold)
+                    val up = MotionEvent.obtain(down).apply { action = MotionEvent.ACTION_UP }
+                    try { host.dispatchTouchEvent(up) } finally { up.recycle() }
+                }
+                // Observe several 50 ms repeat ticks after the geometry change.
+                SystemClock.sleep(180)
+                assertEquals(after, repeats.get())
+                assertEquals(0, taps.get())
+            } finally {
+                down.recycle()
+            }
+        }
+    }
+
+    @Test fun resizingAcrossThresholdKeepsTheCandidateAndToolbarWithZeroLayers() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            val context = instrumentation.targetContext
+            val chrome = ImeChromeView(context)
+            val density = context.resources.displayMetrics.density
+            val page = KeyboardLayout("Empty on wide windows", listOf(RowLayout(1f, listOf(KeySlot(1f, "x")))),
+                split = SplitLayoutConfig(enabled = true, thresholdDp = 600.0, layers = emptyList()))
+            KeyboardRenderer.render(context, chrome.keyboardHost, page, 90, Color.WHITE)
+            val result = Candidate("result", "test")
+            var selected: Pair<Candidate, Long>? = null
+            chrome.onCandidate = { candidate, generation -> selected = candidate to generation }
+            chrome.render("input", listOf(result), "composing", 31)
+            val matches = ArrayList<View>()
+            chrome.findViewsWithText(matches, result.text, View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
+            val button = matches.single() as Button
+            val toolbar = chrome.multifunctionBar
+            for (widthDp in listOf(400, 800, 400)) {
+                val width = (widthDp * density).toInt()
+                measure(chrome, width, (250 * density).toInt())
+                val row = chrome.keyboardHost.getChildAt(0) as ViewGroup
+                assertEquals(if (widthDp == 800) 0 else 1, row.childCount)
+                assertEquals(if (widthDp == 800) (48 * density).toInt() else width, button.minWidth)
+                assertEquals(width, toolbar.width)
+                assertEquals("composing", chrome.status.text.toString())
+            }
+            button.performClick()
+            assertEquals(result to 31L, selected)
+        }
+    }
+}

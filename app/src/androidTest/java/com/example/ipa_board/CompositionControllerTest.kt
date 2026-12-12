@@ -11,6 +11,31 @@ import org.junit.Test
 
 class CompositionControllerTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    @Test fun resizeCanReattachThePendingSpanOnlyWhileItsRangeAndContentsStillMatch() {
+        instrumentation.runOnMainSync {
+            val editor = EditText(instrumentation.targetContext)
+            val ic = requireNotNull(editor.onCreateInputConnection(EditorInfo()))
+            ic.commitText("前", 1)
+            val controller = CompositionController({ ic }, { _, _ -> }, {})
+            controller.input("abc")
+            val generation = controller.revision
+            ic.finishComposingText()
+            assertTrue(controller.resumeAfterResize())
+            assertEquals("前abc", editor.text.toString())
+            assertEquals(1, BaseInputConnection.getComposingSpanStart(editor.text))
+            assertEquals(4, BaseInputConnection.getComposingSpanEnd(editor.text))
+            assertEquals(generation, controller.revision)
+            ic.finishComposingText()
+            editor.setSelection(0)
+            assertFalse(controller.resumeAfterResize())
+            editor.setText("前xyz")
+            editor.setSelection(4)
+            assertFalse(controller.resumeAfterResize())
+            assertEquals("前xyz", editor.text.toString())
+            assertEquals(-1, BaseInputConnection.getComposingSpanStart(editor.text))
+        }
+    }
+
     @Test fun undefinedSlopePlaceholderDoesNotReplaceComposition() {
         instrumentation.runOnMainSync {
             val editor = EditText(instrumentation.targetContext)

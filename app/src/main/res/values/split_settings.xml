@@ -1,0 +1,27 @@
+<resources>
+    <string name="split_settings">Split</string>
+    <string name="split_title">Split · %1$s</string>
+    <string name="split_enable">Enable Split on this page</string>
+    <string name="split_threshold">Minimum keyboard width (dp)</string>
+    <string name="split_threshold_error">Enter a width greater than zero.</string>
+    <string name="split_preview">Preview at %1$d dp</string>
+    <string name="split_background">Background 0</string>
+    <string name="split_keyboard">Keyboard %1$d</string>
+    <string name="split_position">Position · %1$s</string>
+    <string-array name="split_positions"><item>Left</item><item>Center</item><item>Right</item></string-array>
+    <string name="split_auto_page_width">Portrait width</string>
+    <string name="split_auto_background_width">Available width</string>
+    <string name="split_custom_width">%1$.1f dp wide</string>
+    <string name="split_full_width">%1$s · Uncropped</string>
+    <string name="split_kept_width">%1$s · Keep %2$.1f to %3$.1f dp</string>
+    <string name="split_width_button">Adaptive width</string>
+    <string name="split_crop_button">Crop</string>
+    <string name="split_move_up">Raise layer</string>
+    <string name="split_move_down">Lower layer</string>
+    <string name="split_alignment_error">This crop is too far from the keyboard to keep its position at this width.</string>
+    <string name="split_remove">Remove</string>
+    <string name="split_add">Add keyboard</string>
+    <string name="split_save">Save</string>
+    <string name="split_load_error">Could not open this keyboard page.</string>
+    <string name="split_save_error">Could not save Split settings for this page.</string>
+</resources>

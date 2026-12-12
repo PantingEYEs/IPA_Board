@@ -30,7 +30,9 @@ class PageGroupTransferTest {
         val old = PageGroupManager.state(context)
         val oldBytes = File(context.filesDir, "layouts/$existing").readBytes().toList()
         val first = layout("First", "甲\uD800")
-        val second = layout("Second", "乙")
+        val second = layout("Second", "乙").copy(split = SplitLayoutConfig(
+            enabled = true, layers = listOf(SplitLayer(SplitPosition.RIGHT, widthDp = 315.0)
+                .withCrop(-25.0, 175.0, 315.0))))
         // Keep valid emoji as UTF-8, while the lone UTF-16 surrogate enters through a JSON escape.
         val wrappedFirst = JSONObject().put("version", 4).put("layout", JSONObject(first.toJson()))
             .toString().replace("\uD800", "\\uD800")

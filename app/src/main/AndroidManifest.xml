@@ -94,6 +94,20 @@
             android:exported="false" />
 
         <activity
+            android:name=".SplitSettingsActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:windowSoftInputMode="adjustResize"
+            android:label="@string/split_settings"
+            android:theme="@style/Theme.IPA_Board.NoActionBar"
+            android:exported="false" />
+
+        <activity
+            android:name=".SplitLayerEditorActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden"
+            android:theme="@style/Theme.IPA_Board.NoActionBar"
+            android:exported="false" />
+
+        <activity
             android:name=".ShortcutManagerActivity"
             android:label="Shortcut Management"
             android:theme="@style/Theme.IPA_Board.NoActionBar"

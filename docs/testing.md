@@ -249,6 +249,8 @@ IPA 接入增加 `ipa` 套件，覆盖离线下载事务、哈希/路径拒绝�
 
 `bluetooth-remote` 覆盖 #35 App 内蓝牙键盘：`BluetoothRemoteEngineModeTest` 验证自有编辑器只进入一次既有引擎模式、原始缺失键恢复、手动重开与快照隔离；`BluetoothRemoteInputTest` 验证真实输入连接的预编辑、手动/即时提交、异步发送锁、失败及重建草稿、旧连接与迟到结果拒绝；`BluetoothKeyboardUiTest` 用模拟传输验证真实 Activity 的连接回执、模式、修饰键、取消、后台和重建。复用原 Remote 的快照和引擎策略用例。新增三类均登记 full，策略类归 platform，编辑器与页面类归 ui。界面夹具禁止真实 IME 焦点，不申请蓝牙权限、不扫描配对、不向接收端输入；不能据此声称真实 HID 或第三方输入法互通通过。真实蓝牙配对及目标设备输入须按 #35 单独确认范围后验证。
 
+`wide-screen-split` 专项验证 #34 的页级设置、横屏编辑、普通键盘与 Split 切换、点按命中和页组文件往返。主机的 `SplitLayoutGeometryTest` 单独检查每个露出片段的 1/3 边界、同侧回填与键盘外吸附。
+
 `page-engines` 专项覆盖 #22：JVM 验证页面进入与 Remote 退出触发条件；`PageEngineBindingContractTest` 登记于 platform/full，验证完整开关、未绑定/空选择、手动覆盖、Remote 快照保护、失败回退与布局兼容；`PageEngineBindingUiTest` 登记于 ui/full，验证 Choose Engines 的名称、保存/取消/清除、页面重建及重命名/跨组/导入；`PageEngineBindingImeTest` 登记于 e2e/full，使用自有编辑器验证真实切页、重绘、全关闭字面提交与 Remote 退出的当前页应用。复用 Remote、离线 IPC 和页组测试，旧请求回退不依赖真实引擎或网络。
 
 `popup` 专项覆盖 #20：JVM 保护 even-odd 几何、面积重心/零面积、重叠过滤和共享长按状态；`PopupConfigurationPersistenceTest` 登记于 platform/full，保护旧配置与双模式配置序列化；`PopupActionEditorTest`、`PopupKeySettingsTest`、`PopupGestureEquivalenceTest` 登记于 ui/full，覆盖图形编辑、四种变形、对象选择、图层、缩放、历史与操作 Undo、模式切换后的草稿保留、八种手势等价以及屏幕裁剪。`PopupActionsImeTest` 登记于 e2e/full，以系统注入的原始触摸流跨越真实键盘与浮窗，验证 Unicode/功能输入、编辑器焦点和离窗取消后的回返；复用旧按键编辑、经典预览和配置测试。截图/绘制检查仅针对测试自有视图，不读取其他应用窗口。

@@ -97,6 +97,13 @@
             android:text="@string/choose_engines" />
 
         <Button
+            android:id="@+id/btn_page_split"
+            style="@style/ManagementButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/split_settings" />
+
+        <Button
             android:id="@+id/btn_clear_layout"
             style="@style/ManagementButton"
             android:layout_width="match_parent"

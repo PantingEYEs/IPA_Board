@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/split_root" android:orientation="vertical"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+    <ScrollView android:id="@+id/split_scroll" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1" android:fillViewport="true">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:padding="16dp" android:orientation="vertical" android:focusableInTouchMode="true">
+            <TextView android:id="@+id/split_page_title" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:textSize="@dimen/management_title_size" />
+            <CheckBox android:id="@+id/split_enabled" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:text="@string/split_enable"/>
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/split_threshold" android:labelFor="@id/split_threshold_value"/>
+            <EditText android:id="@+id/split_threshold_value" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:inputType="numberDecimal"
+                android:singleLine="true" android:importantForAutofill="no" />
+            <TextView android:id="@+id/split_preview_title" android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+            <LinearLayout android:id="@+id/split_preview_container" android:layout_width="match_parent"
+                android:layout_height="100dp" android:orientation="vertical"
+                android:importantForAccessibility="noHideDescendants"/>
+            <LinearLayout android:id="@+id/split_layer_list" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:orientation="vertical" />
+            <Button android:id="@+id/split_add_keyboard" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:text="@string/split_add"/>
+        </LinearLayout>
+    </ScrollView>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal">
+        <Button android:id="@+id/split_cancel" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:text="@android:string/cancel"/>
+        <Button android:id="@+id/split_save_page" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:text="@string/split_save"/>
+    </LinearLayout>
+</LinearLayout>
