@@ -82,7 +82,8 @@ data class SplitLayoutConfig(
     val enabled: Boolean = false,
     val thresholdDp: Double = 600.0,
     val background: SplitLayer = SplitLayer(SplitPosition.CENTER, snap = false),
-    val layers: List<SplitLayer> = listOf(SplitLayer(SplitPosition.LEFT), SplitLayer(SplitPosition.RIGHT))
+    val layers: List<SplitLayer> = listOf(SplitLayer(SplitPosition.LEFT), SplitLayer(SplitPosition.RIGHT)),
+    val allowBlankAreaGestures: Boolean = false
 ) {
     init {
         require(validSize(thresholdDp) && layers.size <= 2 && !background.snap) { "Invalid Split configuration" }
@@ -101,6 +102,7 @@ data class SplitLayoutConfig(
         put("thresholdDp", thresholdDp)
         put("background", background.toJson())
         put("layers", JSONArray().apply { layers.forEach { put(it.toJson()) } })
+        if (allowBlankAreaGestures) put("allowBlankAreaGestures", true)
     }
 
     companion object {
@@ -111,7 +113,10 @@ data class SplitLayoutConfig(
                 enabled = obj.get("enabled") as? Boolean ?: error("Invalid Split enabled option"),
                 thresholdDp = obj.number("thresholdDp"),
                 background = SplitLayer.fromJson(obj.getJSONObject("background")),
-                layers = List(layers.length()) { SplitLayer.fromJson(layers.getJSONObject(it)) }
+                layers = List(layers.length()) { SplitLayer.fromJson(layers.getJSONObject(it)) },
+                allowBlankAreaGestures = if (obj.has("allowBlankAreaGestures")) {
+                    obj.get("allowBlankAreaGestures") as? Boolean ?: error("Invalid Split blank area gesture option")
+                } else false
             )
         }
     }

@@ -18,6 +18,7 @@ import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.roundToInt
 
 class SplitKeyboardRenderingTest {
     private fun measure(view: View, width: Int, height: Int) {
@@ -213,6 +214,93 @@ class SplitKeyboardRenderingTest {
             }
             button.performClick()
             assertEquals(result to 31L, selected)
+        }
+    }
+
+    @Test fun blankGesturesRouteFromEitherSideOrTheMiddleOnlyWhileSplitIsActiveAndAllowed() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            val context = instrumentation.targetContext
+            val parent = FrameLayout(context)
+            val chrome = ImeChromeView(context)
+            parent.addView(chrome)
+            val density = context.resources.displayMetrics.density
+            fun px(dp: Int) = (dp * density).roundToInt()
+            val config = SplitLayoutConfig(enabled = true,
+                background = SplitLayer(SplitPosition.CENTER, widthDp = 600.0, snap = false),
+                layers = listOf(SplitLayer(SplitPosition.LEFT, widthDp = 200.0),
+                    SplitLayer(SplitPosition.RIGHT, widthDp = 200.0)))
+            val page = KeyboardLayout("Blank touch", listOf(RowLayout(1f, listOf(KeySlot(1f, "a")))))
+            val events = mutableListOf<Pair<Int, Float>>()
+            val handler: (MotionEvent) -> Unit = { events += it.actionMasked to it.x }
+            chrome.onSplitBlankAreaGesture = handler
+            var taps = 0
+            fun render(setting: SplitLayoutConfig, widthDp: Int = 800) {
+                chrome.setSplitLayout(setting)
+                KeyboardRenderer.render(context, chrome.keyboardHost, page.copy(split = setting), px(100), Color.WHITE,
+                    showKeyPreview = true) { _, _, _ -> taps++ }
+                measure(parent, px(widthDp), px(300))
+            }
+            fun send(down: Long, action: Int, xDp: Int, yDp: Int = 30): Boolean {
+                val body = chrome.keyboardHost.parent as View
+                val y = body.top + chrome.keyboardHost.top + px(yDp)
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, px(xDp).toFloat(), y.toFloat(), 0)
+                return try { parent.dispatchTouchEvent(event) } finally { event.recycle() }
+            }
+            fun dragFrom(start: Int) {
+                val down = SystemClock.uptimeMillis()
+                assertTrue(send(down, MotionEvent.ACTION_DOWN, start))
+                assertTrue(send(down, MotionEvent.ACTION_MOVE, 170))
+                assertEquals(px(170).toFloat(), chrome.currentPointers.getValue(0).x, 0f)
+                assertTrue(send(down, MotionEvent.ACTION_UP, 170))
+                assertTrue(chrome.currentPointers.isEmpty())
+                assertFalse(chrome.pointerPaths.getValue(0).isEmpty)
+                assertEquals(0, taps)
+            }
+
+            chrome.showPointerLocation = true
+            render(config)
+            dragFrom(50)
+            assertTrue(events.isEmpty())
+            val allowed = config.copy(allowBlankAreaGestures = true)
+            render(allowed)
+            for (start in listOf(50, 400, 750)) {
+                events.clear()
+                dragFrom(start)
+                assertEquals(listOf(MotionEvent.ACTION_DOWN to px(start).toFloat(),
+                    MotionEvent.ACTION_MOVE to px(170).toFloat(), MotionEvent.ACTION_UP to px(170).toFloat()), events)
+            }
+
+            events.clear()
+            chrome.onSplitBlankAreaGesture = null
+            dragFrom(750)
+            assertTrue(events.isEmpty())
+            chrome.onSplitBlankAreaGesture = handler
+            chrome.showPointerLocation = false
+            val touch = SystemClock.uptimeMillis()
+            assertTrue(send(touch, MotionEvent.ACTION_DOWN, 750))
+            assertTrue(send(touch, MotionEvent.ACTION_MOVE, 170))
+            assertTrue(send(touch, MotionEvent.ACTION_UP, 170))
+            assertEquals(listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP), events.map { it.first })
+            assertTrue(chrome.pointerPaths.isEmpty())
+
+            events.clear()
+            val key = SystemClock.uptimeMillis()
+            assertTrue(send(key, MotionEvent.ACTION_DOWN, 170))
+            assertTrue(send(key, MotionEvent.ACTION_UP, 170))
+            assertEquals(1, taps)
+            assertTrue(events.isEmpty())
+
+            val interrupted = SystemClock.uptimeMillis()
+            assertTrue(send(interrupted, MotionEvent.ACTION_DOWN, 50))
+            render(allowed, widthDp = 500)
+            send(interrupted, MotionEvent.ACTION_UP, 170)
+            assertEquals(listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL), events.map { it.first })
+            assertEquals(1, taps)
+
+            // The area below the only row stays blank below the Split threshold.
+            assertFalse(send(SystemClock.uptimeMillis(), MotionEvent.ACTION_DOWN, 50, yDp = 130))
+            assertEquals(2, events.size)
         }
     }
 }

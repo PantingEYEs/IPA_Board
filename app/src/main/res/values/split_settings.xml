@@ -2,6 +2,7 @@
     <string name="split_settings">Split</string>
     <string name="split_title">Split · %1$s</string>
     <string name="split_enable">Enable Split on this page</string>
+    <string name="split_allow_blank_area_gestures">Allow gestures in blank areas</string>
     <string name="split_threshold">Minimum keyboard width (dp)</string>
     <string name="split_threshold_error">Enter a width greater than zero.</string>
     <string name="split_preview">Preview at %1$d dp</string>

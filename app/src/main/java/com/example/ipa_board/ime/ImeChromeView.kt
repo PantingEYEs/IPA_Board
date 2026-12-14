@@ -9,7 +9,9 @@ import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.SystemClock
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -19,6 +21,7 @@ import com.example.ipa_board.MultifunctionBarSlot
 import com.example.ipa_board.MultifunctionBarBinding
 import com.example.ipa_board.KeyAction
 import com.example.ipa_board.ShiftState
+import com.example.ipa_board.SplitLayoutConfig
 import com.example.ipa_board.WidthSwapState
 
 /** IME chrome, with a toolbar layout shared by Shortcut Management. Outside keyboard-page JSON. */
@@ -27,6 +30,18 @@ class ImeChromeView(
     onKeyboardMeasure: ((Int) -> Unit)? = null
 ) : LinearLayout(context) {
     enum class Panel { KEYBOARD, CANDIDATES, CLIPBOARD, PAGES, EMOJI, KAOMOJI, CALCULATOR, ENGINE_DASHBOARD }
+    private var splitLayout = SplitLayoutConfig()
+    private var activeBlankAreaGesture: ((MotionEvent) -> Unit)? = null
+    private var blankAreaGestureDownTime = 0L
+
+    /** Receives a gesture that begins on the blank Split surface, in keyboard-local coordinates. */
+    internal var onSplitBlankAreaGesture: ((MotionEvent) -> Unit)? = null
+        set(value) {
+            if (field === value) return
+            cancelSplitBlankAreaGesture()
+            field = value
+        }
+
     val keyboardHost: LinearLayout = object : LinearLayout(context) {
         init { orientation = VERTICAL }
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -34,6 +49,29 @@ class ImeChromeView(
                 onKeyboardMeasure?.invoke(MeasureSpec.getSize(widthMeasureSpec))
             }
             super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            cancelSplitBlankAreaGesture()
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            // Child keys receive DOWN first. Only unclaimed touches reach the keyboard surface.
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                cancelSplitBlankAreaGesture()
+                val widthDp = width / resources.displayMetrics.density.toDouble()
+                if (panel == Panel.KEYBOARD && splitLayout.allowBlankAreaGestures && splitLayout.isActive(widthDp)) {
+                    activeBlankAreaGesture = onSplitBlankAreaGesture
+                    blankAreaGestureDownTime = event.downTime
+                }
+            }
+            val handler = activeBlankAreaGesture ?: return super.onTouchEvent(event)
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                activeBlankAreaGesture = null
+            }
+            handler(event)
+            return true
         }
     }
     private val body = FrameLayout(context)
@@ -136,6 +174,19 @@ class ImeChromeView(
         body.layoutParams = LayoutParams(-1, px)
     }
 
+    internal fun setSplitLayout(config: SplitLayoutConfig) {
+        cancelSplitBlankAreaGesture()
+        splitLayout = config
+    }
+
+    private fun cancelSplitBlankAreaGesture() {
+        val handler = activeBlankAreaGesture ?: return
+        activeBlankAreaGesture = null
+        val event = MotionEvent.obtain(blankAreaGestureDownTime, SystemClock.uptimeMillis(),
+            MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+        try { handler(event) } finally { event.recycle() }
+    }
+
     fun setKeyboardColors(backgroundColor: Int, symbolColor: Int) {
         keyboardHost.setBackgroundColor(backgroundColor)
         preeditBackground.color = backgroundColor
@@ -183,11 +234,13 @@ class ImeChromeView(
 
     /** InputMethodService can retain this view after hiding its window. */
     fun setInputViewActive(active: Boolean) {
+        if (!active) cancelSplitBlankAreaGesture()
         inputViewActive = active
         updatePreeditVisibility()
     }
 
     override fun onDetachedFromWindow() {
+        cancelSplitBlankAreaGesture()
         dismissPreedit()
         super.onDetachedFromWindow()
     }
@@ -357,6 +410,7 @@ class ImeChromeView(
     }
 
     fun showPanel(next: Panel) {
+        if (next != Panel.KEYBOARD) cancelSplitBlankAreaGesture()
         onStatusClick = null
         val previous = panel
         panel = next

@@ -77,6 +77,10 @@ class SplitSettingsActivity : Activity() {
                 renderPreview()
             }
         }
+        findViewById<CheckBox>(R.id.split_blank_area_gestures).apply {
+            isChecked = draft.allowBlankAreaGestures
+            setOnCheckedChangeListener { _, value -> draft = draft.copy(allowBlankAreaGestures = value) }
+        }
         findViewById<Button>(R.id.split_add_keyboard).setOnClickListener { update(draft.addLayer()) }
         findViewById<Button>(R.id.split_save_page).setOnClickListener { save() }
         findViewById<Button>(R.id.split_cancel).setOnClickListener { finish() }
