@@ -1,6 +1,7 @@
 package com.example.ipa_board
 
 import android.graphics.Color
+import android.graphics.RectF
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
@@ -131,6 +132,56 @@ class SplitKeyboardRenderingTest {
             } finally {
                 down.recycle()
             }
+        }
+    }
+
+    @Test fun pointerLocationTracksTouchesThatStartBetweenSplitKeys() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            val context = instrumentation.targetContext
+            val parent = FrameLayout(context)
+            val chrome = ImeChromeView(context)
+            parent.addView(chrome, FrameLayout.LayoutParams(-1, -1))
+            val page = KeyboardLayout("Pointer Location", listOf(RowLayout(1f, listOf(KeySlot(1f, "a")))),
+                split = SplitLayoutConfig(enabled = true, layers = listOf(
+                    SplitLayer(SplitPosition.LEFT, widthDp = 200.0),
+                    SplitLayer(SplitPosition.RIGHT, widthDp = 200.0))))
+            var taps = 0
+            KeyboardRenderer.render(context, chrome.keyboardHost, page, 100, Color.WHITE, showKeyPreview = true,
+                splitReferenceWidthDp = 800f) { _, _, _ -> taps++ }
+            measure(parent, 800, 500)
+            val y = (chrome.keyboardHost.top + (chrome.keyboardHost.parent as View).top + 40).toFloat()
+
+            fun send(down: Long, action: Int, x: Float): Boolean {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
+                return try { parent.dispatchTouchEvent(event) } finally { event.recycle() }
+            }
+
+            val disabled = SystemClock.uptimeMillis()
+            assertFalse(send(disabled, MotionEvent.ACTION_DOWN, 400f))
+            assertTrue(chrome.currentPointers.isEmpty())
+            chrome.showPointerLocation = true
+
+            val drag = SystemClock.uptimeMillis()
+            // Use the parent dispatcher so MOVE/UP reach the chrome only if it accepts DOWN.
+            assertTrue(send(drag, MotionEvent.ACTION_DOWN, 400f))
+            assertTrue(send(drag, MotionEvent.ACTION_MOVE, 150f))
+            assertEquals(150f, chrome.currentPointers.getValue(0).x, 0f)
+            val bounds = RectF()
+            chrome.pointerPaths.getValue(0).computeBounds(bounds, true)
+            assertEquals(150f, bounds.left, 0f)
+            assertEquals(400f, bounds.right, 0f)
+            assertTrue(send(drag, MotionEvent.ACTION_UP, 150f))
+            assertTrue(chrome.currentPointers.isEmpty())
+            assertFalse(chrome.pointerPaths.getValue(0).isEmpty)
+            assertEquals(0, taps)
+
+            // Visible keys still receive their own taps while Pointer Location is enabled.
+            val tap = SystemClock.uptimeMillis()
+            assertTrue(send(tap, MotionEvent.ACTION_DOWN, 150f))
+            assertTrue(send(tap, MotionEvent.ACTION_UP, 150f))
+            assertEquals(1, taps)
+            assertTrue(chrome.currentPointers.isEmpty())
         }
     }
 

@@ -572,6 +572,12 @@ class ImeChromeView(
         return super.dispatchTouchEvent(ev)
     }
 
+    override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+        // If no child handles DOWN (e.g. in a Split gap), keep receiving the gesture
+        // so dispatchTouchEvent can draw its path and remove the crosshair on release.
+        return super.onTouchEvent(event) || showPointerLocation
+    }
+
     override fun dispatchDraw(canvas: android.graphics.Canvas) {
         super.dispatchDraw(canvas)
         if (showPointerLocation) {
