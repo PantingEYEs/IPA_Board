@@ -4,6 +4,9 @@
 
 Android `versionName = 0.0.4-dev`、`versionCode = 4`；范围见 [开发计划](docs/0.0.4-development-plan.md)。
 
+- [PR #77](https://github.com/PantingEYEs/IPA_Board/pull/77) 为键盘页的 **Split** 设置加入默认关闭的 **Allow gestures in blank areas**（合并提交 `376c29a`）。Split 生效后，开启此项可将从中央间隙、裁切空位或 Background 0 两侧开始的手势交给已接入的功能。Pointer Location 仍由自身开关控制，从留白滑进按键不会误触。此版本提供手势入口，远程鼠标操作由 [#76](https://github.com/PantingEYEs/IPA_Board/issues/76) 跟进。
+- API 35 ARM64 模拟器的 Split 专项 47/47 通过，包含设置保存、两侧留白、触摸轨迹及正常按键。测试机的软件与私有数据已恢复并校验，备份已删除。此改动待实机验证，[#34](https://github.com/PantingEYEs/IPA_Board/issues/34) 与 [#74](https://github.com/PantingEYEs/IPA_Board/issues/74) 保持开放。
+
 - 宽屏 **Split** 键盘经 [PR #73](https://github.com/PantingEYEs/IPA_Board/pull/73) 合入 `0.0.4-dev`（2026-12-14，合并提交 `5862355`）。可在 **Keyboard Management → Page Settings → Split** 按页配置，默认关闭，启用阈值默认 600dp。横屏编辑器支持调整背景及最多两个键盘层的对齐、宽度和裁切，键盘层可排序。每个露出的片段独立按原键宽的 1/3 判断，隐藏后的空位由同侧剩余键分摊。配置随键盘页和页组导入导出。
 - 修复 Split 留白处起手时 **Pointer Location** 停在起点的问题。现在从留白滑进键区会绘制完整轨迹，抬手后十字线消失，途中经过的键不会误触。维护者已确认初版 Split 实机测试通过。修复后的 API 35 ARM64 模拟器专项 46/46 通过，软件与私有数据已恢复并校验，备份已删除。Pointer Location 修复待实机复验，[Issue #34](https://github.com/PantingEYEs/IPA_Board/issues/34) 保持开放。
 
