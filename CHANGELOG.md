@@ -4,6 +4,9 @@
 
 Android `versionName = 0.0.4-dev`、`versionCode = 4`；范围见 [开发计划](docs/0.0.4-development-plan.md)。
 
+- 宽屏 **Split** 键盘经 [PR #73](https://github.com/PantingEYEs/IPA_Board/pull/73) 合入 `0.0.4-dev`（2026-12-14，合并提交 `5862355`）。可在 **Keyboard Management → Page Settings → Split** 按页配置，默认关闭，启用阈值默认 600dp。横屏编辑器支持调整背景及最多两个键盘层的对齐、宽度和裁切，键盘层可排序。每个露出的片段独立按原键宽的 1/3 判断，隐藏后的空位由同侧剩余键分摊。配置随键盘页和页组导入导出。
+- 修复 Split 留白处起手时 **Pointer Location** 停在起点的问题。现在从留白滑进键区会绘制完整轨迹，抬手后十字线消失，途中经过的键不会误触。维护者已确认初版 Split 实机测试通过。修复后的 API 35 ARM64 模拟器专项 46/46 通过，软件与私有数据已恢复并校验，备份已删除。Pointer Location 修复待实机复验，[Issue #34](https://github.com/PantingEYEs/IPA_Board/issues/34) 保持开放。
+
 - LatinIME 源码构建接入已通过 [PR #61](https://github.com/PantingEYEs/IPA_Board/pull/61) 合入 `0.0.4-dev`（2026-11-16，merge commit `192f0bd`），实现提交 `4ca12b7`；维护者实测报告使用中未发现异常，已关闭 [#52](https://github.com/PantingEYEs/IPA_Board/issues/52) 并清理开发分支。双 ABI 使用 `IPA_Engine/english@ad79fe3` 的固定源码构建 AAR，HeliBoard 4.1 修订为 `9f5bb635c2e8`；移除两份旧 APK 提取库和五个旧 Java 注册／签名类。
 
 - 新 JNI 只提供身份、只读打开、查询、概率与关闭接口；初始化核对完整 build ID，词典打开前校验完整哈希，损坏缓存从随包原始字节修复后原子发布。严格解码自有 LATN v1 结果包，保留补全／纠错／预测独立开关、排序、上下文、混输、过期结果拒绝、原文回退和无学习行为。现成 `main_en-US.dict` 不重新编译、不更换；Engine Management 区分实际打包身份与最新来源元数据，详见 [LatinIME 接入说明](docs/latinime-upstream.md)。
