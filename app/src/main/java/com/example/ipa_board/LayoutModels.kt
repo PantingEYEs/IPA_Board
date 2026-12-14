@@ -7,7 +7,8 @@ import org.json.JSONObject
 data class KeyboardLayout(
     val name: String,
     val rows: List<RowLayout>,
-    val engineBinding: PageEngineBinding? = null
+    val engineBinding: PageEngineBinding? = null,
+    val split: SplitLayoutConfig = SplitLayoutConfig()
 ) {
     init {
         require(rows.isNotEmpty() && rows.size <= 20) { "Layout must contain 1–20 rows" }
@@ -66,6 +67,7 @@ data class KeyboardLayout(
         }
         obj.put("rows", rowsArr)
         engineBinding?.let { obj.put("engineBinding", it.toJsonObject()) }
+        if (split != SplitLayoutConfig()) obj.put("split", split.toJson())
         return obj.toString()
     }
 
@@ -78,7 +80,8 @@ data class KeyboardLayout(
             for (i in 0 until rowsArr.length()) {
                 rows.add(RowLayout.fromJsonObject(rowsArr.getJSONObject(i)))
             }
-            return KeyboardLayout(name, rows, PageEngineBinding.fromJsonObject(obj.optJSONObject("engineBinding")))
+            val split = if (obj.has("split")) SplitLayoutConfig.fromJson(obj.getJSONObject("split")) else SplitLayoutConfig()
+            return KeyboardLayout(name, rows, PageEngineBinding.fromJsonObject(obj.optJSONObject("engineBinding")), split)
         }
     }
 }

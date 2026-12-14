@@ -203,6 +203,9 @@ class KeyboardPageActivity : Activity() {
         // 4. Action Buttons
         btnImport.setOnClickListener { startImport() }
         btnExport.setOnClickListener { startExport() }
+        pageSettingsView.findViewById<Button>(R.id.btn_page_split).setOnClickListener {
+            editingFilename?.let { startActivity(SplitSettingsActivity.intent(this, it)) }
+        }
         pageSettingsView.findViewById<Button>(R.id.btn_choose_engines).setOnClickListener { showPageEnginesDialog() }
         pageSettingsView.findViewById<Button>(R.id.btn_rename_layout).setOnClickListener { showRenameLayoutDialog() }
         pageSettingsView.findViewById<Button>(R.id.btn_reorder_pages).setOnClickListener { showReorderPagesDialog() }
@@ -618,7 +621,7 @@ class KeyboardPageActivity : Activity() {
         val layoutFile = editingFilename
         val hasPage = layoutFile != null && LayoutFileManager.loadLayout(this, layoutFile) != null
         previewContainer.visibility = if (hasPage) View.VISIBLE else View.GONE
-        listOf(R.id.btn_delete_layout, R.id.btn_rename_layout, R.id.btn_clear_layout, R.id.btn_export, R.id.btn_choose_engines).forEach {
+        listOf(R.id.btn_delete_layout, R.id.btn_rename_layout, R.id.btn_clear_layout, R.id.btn_export, R.id.btn_choose_engines, R.id.btn_page_split).forEach {
             findViewById<Button>(it).isEnabled = hasPage
         }
         val density = resources.displayMetrics.density
@@ -643,6 +646,7 @@ class KeyboardPageActivity : Activity() {
             showKeyPreview = true,
             fontSizeSp = appearance.fontSizeSp,
             showGrid = appearance.showGrid,
+            useSplit = false,
             showUnassignedPlaceholders = true) { row, column, _ ->
             showKeyEditor(row, column)
         }

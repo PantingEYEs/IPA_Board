@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="split_editor_crop">Crop · %1$s</string>
+    <string name="split_editor_width">Adaptive width · %1$s</string>
+    <string name="split_editor_keyboard">Keyboard %1$d</string>
+    <string name="split_editor_background">Background 0</string>
+    <string name="split_editor_snap">Snap</string>
+    <string name="split_editor_width_reset">Reset width</string>
+    <string name="split_editor_apply">Apply</string>
+    <string name="split_editor_cancel">Cancel</string>
+    <string name="split_editor_details">Width %1$.1f dp   ·   Keep %2$.1f … %3$.1f dp (%4$.1f dp)</string>
+    <string name="split_editor_preview">Result</string>
+    <string name="split_editor_source">Drag a handle to adjust the selected layer. Drag the empty canvas to pan.</string>
+    <string name="split_editor_orientation_error">Landscape is required. This edit was canceled.</string>
+    <string name="split_editor_load_error">Unable to open this keyboard layer.</string>
+</resources>

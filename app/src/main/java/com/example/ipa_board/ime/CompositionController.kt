@@ -78,6 +78,24 @@ class CompositionController(
     }
 
     fun start() { active = true; editorWritesBlocked = false; reset() }
+    /** A sizing restart may replace the connection and strip composing spans. Re-mark only
+     * the exact pending range in the same editor; this operation never inserts text. */
+    fun resumeAfterResize(): Boolean {
+        if (!active || editorWritesBlocked) return false
+        val ic = connection() ?: return false
+        if (raw.isEmpty()) return true
+        if (!inlineEnabled) return validateDeferredTarget()
+        if (!inEditor || composingStart < 0) return false
+        val extracted = ic.getExtractedText(ExtractedTextRequest(), 0) ?: return false
+        val text = extracted.text ?: return false
+        val start = composingStart - extracted.startOffset
+        if (extracted.startOffset < 0 || start < 0 || start > text.length - composingText.length) return false
+        val end = start + composingText.length
+        if (extracted.selectionStart !in start..end || extracted.selectionEnd !in start..end ||
+            !composingText.contentEquals(text.subSequence(start, end))) return false
+        return ic.setComposingRegion(composingStart, composingStart + composingText.length)
+    }
+
     fun startInputView() { if (!active) { active = true; reset() } }
     /** Changing modes explicitly confirms pending text before applying the next mode. */
     fun setInlineEnabled(enabled: Boolean): Boolean {

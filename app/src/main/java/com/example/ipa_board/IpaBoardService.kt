@@ -3,6 +3,7 @@ package com.example.ipa_board
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
@@ -50,6 +51,8 @@ class IpaBoardService : InputMethodService() {
     private var emojiClosed = false
     private var engineStatus = "Loading Dictionary"
     private var isCalcEngineEnabled = false
+    private lateinit var keyboardConfiguration: Configuration
+    private var resizingEditor: EditorInfo? = null
     private var directOnly = false
     private var consumedPanelBack = false
     private var panelBackRegistered = false
@@ -226,6 +229,7 @@ class IpaBoardService : InputMethodService() {
     }
     override fun onCreate() {
         super.onCreate()
+        keyboardConfiguration = Configuration(resources.configuration)
         // DIAGNOSTICS: initialize the local log sink before any IME lifecycle points are emitted.
         AppDiagnostics.configure(this)
         LayoutFileManager.initDefaultLayout(this)
@@ -249,7 +253,7 @@ class IpaBoardService : InputMethodService() {
         menuPopup?.dismiss()
         clipboardPanel = null
         closeDashboardObservation()
-        return ImeChromeView(this).also { view ->
+        return ImeChromeView(this) { width -> SplitPortraitWidth.record(this, width) }.also { view ->
             chrome = view
             view.setBarBindings(MultifunctionBarSettings.load(this))
             view.onKeyBinding = { handleKey(it.asKeySlot()) }
@@ -423,6 +427,7 @@ class IpaBoardService : InputMethodService() {
     }
 
     private fun handleLongPressItem(slot: KeySlot, item: LongPressItem) {
+        resizingEditor = null
         if (item.action == KeyAction.TEXT && item.text.isNotEmpty()) {
             if (!directOnly) {
                 if (composeWidthText(item.text) && inputController.consumeSingleShift()) applySettings()
@@ -450,6 +455,7 @@ class IpaBoardService : InputMethodService() {
     }
 
     private fun handleKey(slot: KeySlot) {
+        resizingEditor = null
         when (slot.action) {
             KeyAction.REMOTE_KEYBOARD -> {
                 toggleRemoteKeyboard()
@@ -956,6 +962,7 @@ class IpaBoardService : InputMethodService() {
                     Color.parseColor(group.appearance.symbolColor),
                     popupBgColor = popupBgColor,
                     popupSymbolColor = popupSymbolColor,
+                    splitReferenceWidthDp = (view.keyboardHost.width / resources.displayMetrics.density).takeIf { it > 0f },
                     fontSizeSp = group.appearance.fontSizeSp, showGrid = group.appearance.showGrid)
                 addView(preview)
                 setOnClickListener {
@@ -986,6 +993,17 @@ class IpaBoardService : InputMethodService() {
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        // Android can restart the same editor more than once for one rotation. The original
+        // connection and its replacement must still refer to the current field and pending text.
+        val previous = resizingEditor
+        if (restarting && previous != null && attribute != null &&
+            previous.packageName == attribute.packageName && previous.fieldId == attribute.fieldId &&
+            previous.fieldName == attribute.fieldName && previous.inputType == attribute.inputType &&
+            previous.imeOptions == attribute.imeOptions && composition.resumeAfterResize()) {
+            refreshCandidates()
+            return
+        }
+        resizingEditor = null
         bluetoothRemoteEditorMode.enter(attribute?.packageName, packageName,
             attribute?.privateImeOptions, remoteKeyboardMode)?.let(::applyRemoteKeyboardResult)
         calculatorSession.reset()
@@ -1003,7 +1021,7 @@ class IpaBoardService : InputMethodService() {
     }
     override fun onStartInputView(editorInfo: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(editorInfo, restarting)
-        calculatorSession.reset()
+        if (resizingEditor == null) calculatorSession.reset()
         AppDiagnostics.trace(DiagnosticComponent.IME, DiagnosticStage.START_INPUT_VIEW)
         clipboardObservation.setInputViewShown(true)
         composition.startInputView()
@@ -1016,6 +1034,18 @@ class IpaBoardService : InputMethodService() {
         AppDiagnostics.trace(DiagnosticComponent.IME, DiagnosticStage.SELECTION_CHANGE)
         composition.externalSelection(newSelStart, newSelEnd, candidatesEnd)
     }
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        if (::keyboardConfiguration.isInitialized) {
+            val old = keyboardConfiguration
+            val sizeChanged = old.orientation != newConfig.orientation || old.screenWidthDp != newConfig.screenWidthDp ||
+                old.screenHeightDp != newConfig.screenHeightDp || old.smallestScreenWidthDp != newConfig.smallestScreenWidthDp
+            keyboardConfiguration = Configuration(newConfig)
+            resizingEditor = if (sizeChanged && isInputViewShown) currentInputEditorInfo else null
+        }
+        super.onConfigurationChanged(newConfig)
+        if (::composition.isInitialized && chrome != null) applySettings()
+    }
+
     override fun onEvaluateFullscreenMode() = false
     override fun onWindowHidden() {
         chrome?.setInputViewActive(false)
@@ -1045,6 +1075,7 @@ class IpaBoardService : InputMethodService() {
         return super.onKeyUp(keyCode, event)
     }
     override fun onFinishInputView(finishingInput: Boolean) {
+        resizingEditor = null
         chrome?.setInputViewActive(false)
         calculatorSession.reset()
         menuPopup?.dismiss()
@@ -1056,6 +1087,7 @@ class IpaBoardService : InputMethodService() {
         super.onFinishInputView(finishingInput)
     }
     override fun onFinishInput() {
+        resizingEditor = null
         chrome?.setInputViewActive(false)
         calculatorSession.reset()
         AppDiagnostics.trace(DiagnosticComponent.IME, DiagnosticStage.FINISH_INPUT)

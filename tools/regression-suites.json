@@ -140,7 +140,10 @@
         "com.example.ipa_board.PageGroupDocumentsTest",
         "com.example.ipa_board.PageGroupTransferUiTest",
         "com.example.ipa_board.PinyinSettingsUiTest",
-        "com.example.ipa_board.TerraPinyinImeTest"
+        "com.example.ipa_board.TerraPinyinImeTest",
+        "com.example.ipa_board.SplitSettingsTest",
+        "com.example.ipa_board.SplitKeyboardRenderingTest",
+        "com.example.ipa_board.SplitLayerEditorTest"
       ]
     },
     "e2e": {
@@ -253,7 +256,10 @@
         "com.example.ipa_board.WidthSwapCompositionTest",
         "com.example.ipa_board.WidthSwapImeTest",
         "com.example.ipa_board.SpaceConfirmationTest",
-        "com.example.ipa_board.OnnxExtensionsCompatibilityTest"
+        "com.example.ipa_board.OnnxExtensionsCompatibilityTest",
+        "com.example.ipa_board.SplitSettingsTest",
+        "com.example.ipa_board.SplitKeyboardRenderingTest",
+        "com.example.ipa_board.SplitLayerEditorTest"
       ]
     },
     "ipa": {
@@ -589,6 +595,17 @@
     "english-ime": {
       "classes": [
         "com.example.ipa_board.EnglishImeIntegrationTest"
+      ]
+    },
+    "wide-screen-split": {
+      "classes": [
+        "com.example.ipa_board.SplitSettingsTest",
+        "com.example.ipa_board.SplitKeyboardRenderingTest",
+        "com.example.ipa_board.SplitLayerEditorTest",
+        "com.example.ipa_board.PageGroupTransferTest",
+        "com.example.ipa_board.KeyboardWindowTest",
+        "com.example.ipa_board.PageEngineBindingImeTest",
+        "com.example.ipa_board.CompositionControllerTest"
       ]
     }
   }

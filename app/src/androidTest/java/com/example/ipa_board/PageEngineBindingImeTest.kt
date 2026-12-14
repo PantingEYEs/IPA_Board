@@ -1,6 +1,8 @@
 package com.example.ipa_board
 
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.content.SharedPreferences
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
@@ -57,6 +59,49 @@ class PageEngineBindingImeTest {
         instrumentation.runOnMainSync { PageGroupManager.selectPage(context,files[2]) }
         states(binding()); editor(scenario)
         key(3); editor(scenario,composing=false)
+    }
+
+    @Test fun rotatingTheSameEditorKeepsPageBindingModifiersAndPreeditWhileSplitChanges() = withKeyboard { scene, files ->
+        fun rotate(orientation: Int, requested: Int) {
+            scene.onActivity { it.requestedOrientation = requested }
+            val deadline = SystemClock.uptimeMillis() + 5_000
+            do {
+                var ready = false
+                scene.onActivity {
+                    val decor = it.window.decorView
+                    ready = it.resources.configuration.orientation == orientation && decor.height > 0 &&
+                        (decor.width > decor.height) == (orientation == Configuration.ORIENTATION_LANDSCAPE)
+                }
+                if (ready) return
+                SystemClock.sleep(30)
+            } while (SystemClock.uptimeMillis() < deadline)
+            fail("Synthetic editor did not rotate to the requested orientation")
+        }
+        rotate(Configuration.ORIENTATION_PORTRAIT, ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
+        scene.onActivity {
+            val configuration = it.resources.configuration
+            val threshold = (configuration.screenWidthDp + configuration.screenHeightDp) / 2.0
+            val split = SplitLayoutConfig(enabled = true, thresholdDp = threshold,
+                layers = listOf(SplitLayer(widthDp = 400.0).withCrop(100.0, 400.0, 400.0)))
+            val original = LayoutFileManager.loadLayout(context, files.first())!!
+            LayoutFileManager.saveLayout(context, files.first(), original.copy(split = split))
+        }
+        key(1)
+        editor(scene)
+        key(4)
+        fun waitForShift() = driver.awaitKeyboard(scene) { it.isSelected &&
+            it.contentDescription?.toString()?.startsWith("Row 1, key 4:") == true }
+        waitForShift()
+        rotate(Configuration.ORIENTATION_LANDSCAPE, ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE)
+        waitForShift()
+        driver.awaitAbsent { it.isVisibleToUser && it.contentDescription?.toString()?.startsWith("Row 1, key 1:") == true }
+        editor(scene)
+        assertEquals(files.first(), PageGroupManager.activeFilename(context))
+        states(binding(EngineFeature.CALCULATOR))
+        rotate(Configuration.ORIENTATION_PORTRAIT, ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
+        driver.awaitKeyboard(scene) { it.contentDescription?.toString()?.startsWith("Row 1, key 1:") == true }
+        waitForShift()
+        editor(scene)
     }
 
     @Test fun remotePreservesItsSnapshotAcrossPagesAndExitUsesCurrentBoundOrUnboundPage() = withKeyboard { scenario, files ->

@@ -22,9 +22,20 @@ import com.example.ipa_board.ShiftState
 import com.example.ipa_board.WidthSwapState
 
 /** IME chrome, with a toolbar layout shared by Shortcut Management. Outside keyboard-page JSON. */
-class ImeChromeView(context: Context) : LinearLayout(context) {
+class ImeChromeView(
+    context: Context,
+    onKeyboardMeasure: ((Int) -> Unit)? = null
+) : LinearLayout(context) {
     enum class Panel { KEYBOARD, CANDIDATES, CLIPBOARD, PAGES, EMOJI, KAOMOJI, CALCULATOR, ENGINE_DASHBOARD }
-    val keyboardHost = LinearLayout(context).apply { orientation = VERTICAL }
+    val keyboardHost: LinearLayout = object : LinearLayout(context) {
+        init { orientation = VERTICAL }
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.EXACTLY) {
+                onKeyboardMeasure?.invoke(MeasureSpec.getSize(widthMeasureSpec))
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+    }
     private val body = FrameLayout(context)
     private val overlay = LinearLayout(context).apply { orientation = VERTICAL }
     private val candidateRow = LinearLayout(context)
@@ -559,6 +570,12 @@ class ImeChromeView(context: Context) : LinearLayout(context) {
             invalidate()
         }
         return super.dispatchTouchEvent(ev)
+    }
+
+    override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+        // If no child handles DOWN (e.g. in a Split gap), keep receiving the gesture
+        // so dispatchTouchEvent can draw its path and remove the crosshair on release.
+        return super.onTouchEvent(event) || showPointerLocation
     }
 
     override fun dispatchDraw(canvas: android.graphics.Canvas) {
