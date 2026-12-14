@@ -411,6 +411,7 @@ class IpaBoardService : InputMethodService() {
         view.setInlinePreeditEnabled(composition.inlineEnabled)
         view.setKeyboardColors(Color.parseColor(appearance.backgroundColor), Color.parseColor(appearance.symbolColor))
         val layout = LayoutFileManager.activeLayout(this)
+        view.setSplitLayout(layout.split)
         val popupBgColor = try { Color.parseColor(appearance.popupBackgroundColor) } catch (_: Exception) { Color.WHITE }
         val popupSymbolColor = try { Color.parseColor(appearance.popupSymbolColor) } catch (_: Exception) { Color.BLACK }
         KeyboardRenderer.render(this, view.keyboardHost, layout, height, Color.parseColor(appearance.symbolColor),

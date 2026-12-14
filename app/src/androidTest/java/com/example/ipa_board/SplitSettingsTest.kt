@@ -7,6 +7,7 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions.click
@@ -71,6 +72,9 @@ class SplitSettingsTest {
                 assertEquals(View.GONE, add.visibility)
                 assertFalse(activity.control("Background 0 · Raise layer").isEnabled)
                 activity.findViewById<CheckBox>(R.id.split_enabled).performClick()
+                val blankGestures = activity.findViewById<CheckBox>(R.id.split_blank_area_gestures)
+                assertFalse(blankGestures.isChecked)
+                blankGestures.performClick()
                 activity.findViewById<EditText>(R.id.split_threshold_value).setText("710")
                 activity.control("Keyboard 1 · Remove").performClick()
                 assertEquals(View.VISIBLE, add.visibility)
@@ -86,6 +90,7 @@ class SplitSettingsTest {
             scene.recreate()
             scene.onActivity { activity ->
                 assertTrue(activity.findViewById<CheckBox>(R.id.split_enabled).isChecked)
+                assertTrue(activity.findViewById<CheckBox>(R.id.split_blank_area_gestures).isChecked)
                 assertEquals("710", activity.findViewById<EditText>(R.id.split_threshold_value).text.toString())
                 // An independent key edit while the settings draft is open must survive Save.
                 LayoutFileManager.saveLayout(context, file, original.withKeyText(0, 0, "other edit"))
@@ -94,10 +99,14 @@ class SplitSettingsTest {
         }
         val saved = LayoutFileManager.loadLayout(context, file)!!
         assertEquals("other edit", saved.rows[0].slots[0].text)
-        assertEquals(SplitLayoutConfig(enabled = true, thresholdDp = 710.0, layers = emptyList()), saved.split)
+        assertEquals(SplitLayoutConfig(enabled = true, thresholdDp = 710.0, layers = emptyList(),
+            allowBlankAreaGestures = true), saved.split)
         open(file).use { scene -> scene.onActivity { activity ->
             val add = activity.findViewById<Button>(R.id.split_add_keyboard)
             assertEquals(View.VISIBLE, add.visibility)
+            val blankGestures = activity.findViewById<CheckBox>(R.id.split_blank_area_gestures)
+            assertTrue(blankGestures.isChecked)
+            blankGestures.performClick()
             add.performClick()
             assertNotNull(activity.control("Keyboard 1 · Position · Left"))
             activity.findViewById<Button>(R.id.split_cancel).performClick()
@@ -138,23 +147,30 @@ class SplitSettingsTest {
         }
     }
 
+    private fun SplitSettingsActivity.assertUncroppedWidth(widthLabel: String) {
+        val expected = getString(R.string.split_full_width, widthLabel)
+        assertTrue("Expected the page draft to display $expected",
+            descendants(findViewById(R.id.split_layer_list)).filterIsInstance<TextView>().any { it.text == expected })
+    }
+
     @Test fun landscapeEditorReturnsToPageDraftAndRequiresPageSave() = withPage { file ->
         val page = LayoutFileManager.loadLayout(context, file)!!
-        val initial = SplitLayoutConfig(enabled = true, layers = listOf(SplitLayer(widthDp = 311.0)))
+        val initial = SplitLayoutConfig(enabled = true, allowBlankAreaGestures = true,
+            layers = listOf(SplitLayer(widthDp = 311.0)))
         LayoutFileManager.saveLayout(context, file, page.copy(split = initial))
         open(file).use { scene ->
             scene.onActivity { it.control("Keyboard 1 · Adaptive width").performClick() }
             pressInLandscapeEditor(R.string.split_editor_width_reset)
             pressInLandscapeEditor(R.string.split_editor_cancel)
-            val originalWidth = context.getString(R.string.split_custom_width, 311.0)
-            onView(withText(context.getString(R.string.split_full_width, originalWidth))).perform(scrollTo())
-            scene.onActivity { it.control("Keyboard 1 · Adaptive width").performClick() }
+            scene.onActivity {
+                it.assertUncroppedWidth(it.getString(R.string.split_custom_width, 311.0))
+                it.control("Keyboard 1 · Adaptive width").performClick()
+            }
             pressInLandscapeEditor(R.string.split_editor_width_reset)
             pressInLandscapeEditor(R.string.split_editor_apply)
-            val autoWidth = context.getString(R.string.split_auto_page_width)
-            onView(withText(context.getString(R.string.split_full_width, autoWidth))).perform(scrollTo())
             assertEquals(initial, LayoutFileManager.loadLayout(context, file)!!.split)
             scene.onActivity { settings ->
+                settings.assertUncroppedWidth(settings.getString(R.string.split_auto_page_width))
                 val save = settings.findViewById<Button>(R.id.split_save_page)
                 assertTrue(save.isEnabled && save.isShown)
                 assertTrue(save.performClick())
@@ -168,7 +184,9 @@ class SplitSettingsTest {
     @Test fun pageFileRoundTripRetainsIndependentCropAndBindings() = withPage { file ->
         val original = LayoutFileManager.loadLayout(context, file)!!
         assertFalse(original.split.enabled)
-        val config = SplitLayoutConfig(enabled = true, layers = listOf(
+        val legacySplit = SplitLayoutConfig(enabled = true).toJson().apply { remove("allowBlankAreaGestures") }
+        assertFalse(SplitLayoutConfig.fromJson(legacySplit).allowBlankAreaGestures)
+        val config = SplitLayoutConfig(enabled = true, allowBlankAreaGestures = true, layers = listOf(
             SplitLayer(position = SplitPosition.CENTER, widthDp = 300.0, snap = false)
                 .withCrop(-50.0, 340.0, 300.0)))
         val content = original.copy(split = config).toJson()
