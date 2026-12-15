@@ -21,6 +21,10 @@ enum class DiagnosticStage(val label: String, val traceLifecycle: Boolean = true
     VERSION_CHECK("version lookup", false),
     START_INPUT("start input", false), START_INPUT_VIEW("start input view", false),
     FINISH_INPUT_VIEW("finish input view", false), FINISH_INPUT("finish input", false),
+    IME_CREATED("IME created", false), IME_DESTROYED("IME destroyed", false),
+    IME_BOUND("IME bound", false), IME_UNBOUND("IME unbound", false),
+    IME_SHOWN("IME shown", false), IME_HIDDEN("IME hidden", false),
+    IME_SELECTION("selected IME changed", false),
     SELECTION_CHANGE("selection change", false), COMPOSITION("composition state", false),
     STARTUP_SYNC("startup clipboard synchronization", false)
 }
@@ -47,10 +51,22 @@ data class DiagnosticIssue(val component: DiagnosticComponent, val stage: Diagno
 }
 
 enum class DiagnosticOutcome { START, READY, FAILURE }
+enum class SelectedIme { IPA_BOARD, SAMSUNG_KEYBOARD, OTHER, NONE, UNAVAILABLE }
+enum class IpaImeAvailability { ENABLED, DISABLED, UNAVAILABLE }
+data class ImeSelectionSnapshot(
+    val selected: SelectedIme,
+    val ipa: IpaImeAvailability,
+    val wallTimeMs: Long,
+    val elapsedMs: Long,
+    val pid: Int
+)
+
 data class DiagnosticEvent(val component: DiagnosticComponent, val stage: DiagnosticStage,
-    val outcome: DiagnosticOutcome, val kind: DiagnosticKind? = null, val durationMs: Long? = null) {
+    val outcome: DiagnosticOutcome, val kind: DiagnosticKind? = null, val durationMs: Long? = null,
+    val ime: ImeSelectionSnapshot? = null) {
     fun line(): String = "${component.name}/${stage.name}/${outcome.name}" + (kind?.let { "/${it.name}" } ?: "") +
-        (durationMs?.let { " duration_ms=${it.coerceAtLeast(0L)}" } ?: "")
+        (durationMs?.let { " duration_ms=${it.coerceAtLeast(0L)}" } ?: "") +
+        (ime?.let { " selected=${it.selected} ipa=${it.ipa} wall_ms=${it.wallTimeMs} elapsed_ms=${it.elapsedMs} pid=${it.pid}" } ?: "")
 }
 
 /** Only the fixed issue is exposed to IPC/logging. The cause remains available locally for control flow. */
@@ -65,6 +81,10 @@ class DiagnosticReporter(private val clock: () -> Long, private val sink: (Diagn
     /** DIAGNOSTICS: an explicit point event, independent of automatic operation start/ready tracing. */
     fun trace(component: DiagnosticComponent, stage: DiagnosticStage) {
         emit(DiagnosticEvent(component, stage, DiagnosticOutcome.READY))
+    }
+
+    fun traceImeSelection(stage: DiagnosticStage, snapshot: ImeSelectionSnapshot) {
+        emit(DiagnosticEvent(DiagnosticComponent.IME, stage, DiagnosticOutcome.READY, ime = snapshot))
     }
 
     /** DIAGNOSTICS: one duration event per attempt; preserve the result and original exception. */

@@ -974,7 +974,37 @@ def signal_handler(restoring=False):
             signal.signal(sig, old)
 
 
-def run_suite(device: Device, classes: list[str], suite: str, apks: list[Path], parent: Path, timeout: int, roundtrip=False, keep_going=False) -> Path:
+def observe_ime(device: Device, directory: Path):
+    """Sample changes from ADB independently of the app's process, without logging input."""
+    samsung = "com.samsung.android.honeyboard"
+    previous = None
+    print(f"IME observation ready. Create {directory / 'finish'} after collecting the app log.", flush=True)
+    with (directory / "ime-state.jsonl").open("x", encoding="utf-8", buffering=1) as log:
+        while not (directory / "finish").exists():
+            try:
+                snapshot = device.shell("sh", "-c",
+                    "settings --user 0 get secure default_input_method; "
+                    "settings --user 0 get secure enabled_input_methods; "
+                    f"pidof {APP} || true").splitlines()
+                selected, enabled = snapshot[:2]
+                package = selected.partition("/")[0]
+                state = {
+                    "selected": package if package in (APP, samsung) else
+                    "none" if selected in ("", "null") else "other",
+                    "ipa_enabled": any(ime.partition("/")[0] == APP for ime in enabled.split(":")),
+                    "ipa_pids": [int(pid) for pid in snapshot[2].split() if pid.isascii() and pid.isdecimal()]
+                    if len(snapshot) > 2 else [],
+                }
+            except (OSError, RegressionError, subprocess.TimeoutExpired, ValueError):
+                state = {"status": "device_read_failed"}
+            if state != previous:
+                print(json.dumps({"utc": datetime.now(timezone.utc).isoformat(), **state}), file=log)
+                previous = state
+            time.sleep(2)
+
+
+def run_suite(device: Device, classes: list[str], suite: str, apks: list[Path], parent: Path, timeout: int,
+              roundtrip=False, keep_going=False, ime_observation: Path | None = None) -> Path:
     transaction = None
     failure = None
     report = None
@@ -1001,10 +1031,15 @@ def run_suite(device: Device, classes: list[str], suite: str, apks: list[Path], 
                 device.install([apk])
             if roundtrip:
                 verify_roundtrip(transaction)
-            for package in PACKAGES:
-                device.stop(package)
-                device.clear_private_data(package)
-                device.shell("pm", "enable", "--user", "0", package)
+            if ime_observation is not None:
+                # Undo snapshot quarantine so the user can select the diagnostic IME normally.
+                device.restore_settings(transaction.environment.settings)
+                observe_ime(device, ime_observation)
+            else:
+                for package in PACKAGES:
+                    device.stop(package)
+                    device.clear_private_data(package)
+                    device.shell("pm", "enable", "--user", "0", package)
             for class_name in classes:
                 print(f"Regression {suite}: {class_name}", flush=True)
                 class_started = time.monotonic()
@@ -1089,9 +1124,14 @@ def main(argv=None) -> int:
     run.add_argument("--verify-roundtrip", action="store_true", help="Prove installed APK/private-data restoration with synthetic state inside the protected run")
     run.add_argument("--keep-going", action="store_true", help="Collect further classes after completed JUnit failures/skips; crashes/timeouts still stop and restore")
     run.add_argument("--timeout", type=int, default=1200, help="Maximum seconds per class, then restore")
+    run.add_argument("--ime-observation", type=Path,
+                     help="Install only the debug app in a protected manual observation; stop when DIR/finish exists")
     restore = subparsers.add_parser("restore")
     restore.add_argument("backup", type=Path)
     restore.add_argument("--serial", required=True)
+    observe = subparsers.add_parser("observe-ime", help="Read-only ADB observation without a test APK or backup lock")
+    observe.add_argument("directory", type=Path)
+    observe.add_argument("--serial", required=True)
     subparsers.add_parser("list")
     subparsers.add_parser("validate")
     subparsers.add_parser("pending")
@@ -1113,24 +1153,46 @@ def main(argv=None) -> int:
                 return 0
             if args.suite not in suites or args.timeout <= 0:
                 raise RegressionError("Unknown suite or invalid timeout")
+            if args.ime_observation is not None:
+                if args.verify_roundtrip or args.keep_going:
+                    raise RegressionError("IME observation and automated regression options are mutually exclusive")
+                args.ime_observation = args.ime_observation.resolve()
+                args.ime_observation.mkdir(mode=0o700)
             if not args.no_build:
-                command([ROOT / "gradlew", ":app:assembleDebug", ":app:assembleDebugAndroidTest", "--offline", "--console=plain"], cwd=ROOT, timeout=1800, output=sys.stdout.buffer)
+                tasks = [":app:assembleDebug"]
+                if args.ime_observation is None:
+                    tasks.append(":app:assembleDebugAndroidTest")
+                command([ROOT / "gradlew", *tasks, "--offline", "--console=plain"], cwd=ROOT, timeout=1800, output=sys.stdout.buffer)
         sdk = sdk_path()
         device = Device(sdk / "platform-tools/adb", args.serial)
+        if args.action == "observe-ime":
+            directory = args.directory.resolve()
+            directory.mkdir(mode=0o700)
+            try:
+                with signal_handler():
+                    observe_ime(device, directory)
+            except InterruptedError:
+                pass
+            return 0
         if args.action == "restore":
             with backup_lock(args.backup.parent), signal_handler(restoring=True):
                 Transaction.load(device, args.backup).restore()
             print("Original software state verified; backup deleted.")
             return 0
         apks = [ROOT / "app/build/outputs/apk/debug/app-debug.apk", ROOT / "app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"]
+        if args.ime_observation is not None:
+            apks = apks[:1]
         for apk, package in zip(apks, PACKAGES):
             validate_apk(apk, package, sdk)
         with backup_lock(backup_root()):
             if list(backup_root().glob("snapshot-*/manifest.json")):
                 raise RegressionError("An unfinished backup exists; run `pending` and restore it before new regression")
-            report = run_suite(device, suites[args.suite], args.suite, apks, backup_root(), args.timeout,
-                               roundtrip=args.verify_roundtrip, keep_going=args.keep_going)
-        print(f"Regression passed: {report}")
+            classes = [] if args.ime_observation is not None else suites[args.suite]
+            suite = "ime-observation" if args.ime_observation is not None else args.suite
+            report = run_suite(device, classes, suite, apks, backup_root(), args.timeout,
+                               roundtrip=args.verify_roundtrip, keep_going=args.keep_going,
+                               ime_observation=args.ime_observation)
+        print(f"{'IME observation closed' if args.ime_observation is not None else 'Regression passed'}: {report}")
         return 0
     except (RegressionError, OSError, ValueError, subprocess.TimeoutExpired, InterruptedError) as error:
         print(str(error), file=sys.stderr)

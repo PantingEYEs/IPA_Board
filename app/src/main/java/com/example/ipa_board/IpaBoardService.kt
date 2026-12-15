@@ -1,5 +1,6 @@
 package com.example.ipa_board
 
+import android.content.ComponentName
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.SharedPreferences
@@ -34,6 +35,10 @@ import com.example.ipa_board.SettingsConstants.KEY_CTRL_SHORTCUTS
 import java.util.Locale
 
 class IpaBoardService : InputMethodService() {
+    // DIAGNOSTICS: scoped to this service and the opt-in diagnostics setting.
+    private val imeSelectionDiagnostics by lazy {
+        ImeSelectionDiagnostics(this, ComponentName(this, IpaBoardService::class.java))
+    }
     private val calculatorSession = CalculatorSession()
     private var chrome: ImeChromeView? = null
     private lateinit var prefs: SharedPreferences
@@ -199,6 +204,10 @@ class IpaBoardService : InputMethodService() {
     }
 
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == DebugDiagnosticsSettings.KEY_ENABLED) {
+            AppDiagnostics.configure(prefs)
+            imeSelectionDiagnostics.sync()
+        }
         if (key == SettingsConstants.KEY_CLIPBOARD_SYNC_ON_START) {
             clipboardObservation.setSyncEnabled(prefs.getBoolean(key, true))
         }
@@ -235,6 +244,8 @@ class IpaBoardService : InputMethodService() {
         LayoutFileManager.initDefaultLayout(this)
         prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.registerOnSharedPreferenceChangeListener(prefsListener)
+        imeSelectionDiagnostics.capture(DiagnosticStage.IME_CREATED)
+        imeSelectionDiagnostics.sync()
         composition = CompositionController({ currentInputConnection }, { id, raw ->
             engines.query(id, if (directOnly) "" else raw, if (directOnly) "" else composition.beforeCursor,
                 if (directOnly) "" else composition.afterCursor)
@@ -992,6 +1003,16 @@ class IpaBoardService : InputMethodService() {
     }
     private val bluetoothRemoteEditorMode = BluetoothRemoteEditorMode()
 
+    override fun onBindInput() {
+        super.onBindInput()
+        imeSelectionDiagnostics.capture(DiagnosticStage.IME_BOUND)
+    }
+
+    override fun onUnbindInput() {
+        imeSelectionDiagnostics.capture(DiagnosticStage.IME_UNBOUND)
+        super.onUnbindInput()
+    }
+
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         // Android can restart the same editor more than once for one rotation. The original
@@ -1048,7 +1069,13 @@ class IpaBoardService : InputMethodService() {
     }
 
     override fun onEvaluateFullscreenMode() = false
+    override fun onWindowShown() {
+        super.onWindowShown()
+        imeSelectionDiagnostics.capture(DiagnosticStage.IME_SHOWN)
+    }
+
     override fun onWindowHidden() {
+        imeSelectionDiagnostics.capture(DiagnosticStage.IME_HIDDEN)
         chrome?.setInputViewActive(false)
         super.onWindowHidden()
     }
@@ -1095,6 +1122,8 @@ class IpaBoardService : InputMethodService() {
         composition.finish(); engines.suspendSemantic(); inputController.reset(); super.onFinishInput()
     }
     override fun onDestroy() {
+        imeSelectionDiagnostics.capture(DiagnosticStage.IME_DESTROYED)
+        imeSelectionDiagnostics.stop()
         chrome?.setInputViewActive(false)
         calculatorSession.reset()
         menuPopup?.dismiss()

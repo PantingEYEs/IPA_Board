@@ -203,6 +203,53 @@ class TransactionTest(unittest.TestCase):
         self.assertIn("regressionSnapshot", instrumentation)
         self.assertIn(reg.RUNNER, instrumentation)
 
+    def test_manual_observation_preserves_live_data_and_restores_after_collection(self):
+        device = FakeDevice()
+        original_packages, original_secure = copy.deepcopy(device.packages), device.settings()
+        observation = self.root / "observation"
+        observation.mkdir()
+
+        def inspect(live, directory):
+            self.assertEqual(observation, directory)
+            self.assertEqual(original_secure, live.settings())
+            self.assertFalse(any(call[0] in ("clear_data", "instrument") for call in live.calls))
+
+        with mock.patch.object(reg, "ROOT", self.root), mock.patch.object(reg, "observe_ime", side_effect=inspect) as observe:
+            report = reg.run_suite(device, [], "ime-observation", self.apks[:1], self.root / "backups",
+                                   10, ime_observation=observation)
+        observe.assert_called_once()
+        self.assertEqual(original_packages, device.packages)
+        self.assertEqual(original_secure, device.settings())
+        self.assertTrue(json.loads((report / "summary.json").read_text())["restored"])
+        self.assertFalse(list((self.root / "backups").glob("snapshot-*")))
+
+    def test_read_only_ime_observation_resumes_and_records_only_changes(self):
+        observation = self.root / "observation"
+        observation.mkdir()
+        device = mock.Mock()
+        own = f"{reg.APP}/.IpaBoardService"
+        samsung = "com.samsung.android.honeyboard/.service.HoneyBoardService"
+        device.shell.side_effect = [
+            f"{own}\n{own}:{samsung}\n42",
+            f"{own}\n{own}:{samsung}\n42",
+            reg.RegressionError("device disconnected"),
+            f"{samsung}\n{own}:{samsung}",
+        ]
+
+        def tick(_):
+            if device.shell.call_count == 4:
+                (observation / "finish").touch()
+
+        with mock.patch.object(reg.time, "sleep", side_effect=tick):
+            reg.observe_ime(device, observation)
+        records = [json.loads(line) for line in (observation / "ime-state.jsonl").read_text().splitlines()]
+        self.assertEqual([reg.APP, None, "com.samsung.android.honeyboard"],
+                         [record.get("selected") for record in records])
+        self.assertEqual("device_read_failed", records[1]["status"])
+        self.assertEqual([42], records[0]["ipa_pids"])
+        self.assertTrue(records[2]["ipa_enabled"])
+        self.assertEqual([], records[2]["ipa_pids"])
+
     def test_timing_export_failure_still_restores_original_application(self):
         device = FakeDevice()
         original = copy.deepcopy(device.packages)
