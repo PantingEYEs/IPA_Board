@@ -14,6 +14,7 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.TextView
 import com.example.ipa_board.R
+import com.example.ipa_board.bluetooth.HidTextEncoder
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -48,6 +49,7 @@ internal class RemoteSettingsSharing(private val activity: Activity, private val
             val assets = listOf(
                 Triple("/", "index.html", "text/html; charset=utf-8"),
                 Triple("/editor.css", "editor.css", "text/css; charset=utf-8"),
+                Triple("/keyboard.js", "keyboard.js", "text/javascript; charset=utf-8"),
                 Triple("/editor.js", "editor.js", "text/javascript; charset=utf-8")
             ).associate { (path, file, type) ->
                 path to LanEditorServer.Response(200, type, activity.assets.open("lan-editor/$file").use { it.readBytes() })
@@ -84,6 +86,8 @@ internal class RemoteSettingsSharing(private val activity: Activity, private val
     }
 
     fun sendText(browserId: String, text: String): Boolean = server?.sendText(browserId, text) == true
+
+    fun sendKey(browserId: String, stroke: HidTextEncoder.Stroke): Boolean = server?.sendKey(browserId, stroke) == true
 
     /** Exercise the real browser transport on an isolated device without requiring a Wi-Fi network. */
     internal fun startLoopbackForTest(): String {

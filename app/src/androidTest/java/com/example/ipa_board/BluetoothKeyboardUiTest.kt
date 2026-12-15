@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -115,12 +116,23 @@ class BluetoothKeyboardUiTest {
         private val uri = URI(url)
         private val session = JSONObject(post("session", "").substringAfter("\r\n\r\n")).getString("session")
 
-        fun input(): String = post("input", session)
+        init {
+            receivedInput() // Simulate the browser reporting its first focused field.
+        }
+
+        fun receivedInput(): List<Pair<String, String>> = buildList {
+            val events = JSONObject(post("input", session).substringAfter("\r\n\r\n")).getJSONArray("events")
+            for (index in 0 until events.length()) {
+                val event = events.getJSONObject(index)
+                val field = if (event.has("text")) "text" else "key"
+                add(field to event.getString(field))
+            }
+        }
 
         private fun post(path: String, session: String): String = Socket(uri.host, uri.port).use { socket ->
             socket.soTimeout = 3000
             val request = "POST /api/$path HTTP/1.1\r\nHost: ${uri.rawAuthority}\r\nX-IPA-Session: $session\r\n" +
-                "Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"
+                "X-IPA-Focus: 1\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"
             socket.getOutputStream().write(request.toByteArray())
             socket.getInputStream().readBytes().decodeToString()
         }
@@ -214,9 +226,17 @@ class BluetoothKeyboardUiTest {
             assertTrue(button(activity, R.id.bluetooth_keyboard_show_ime).isShown)
             val immediate = activity.findViewById<SwitchCompat>(R.id.bluetooth_keyboard_immediate)
             assertTrue(immediate.isChecked && immediate.isEnabled)
-            assertTrue(connection(directEditor(activity)).commitText("single receiver", 1))
+            val info = EditorInfo()
+            val wifiInput = requireNotNull(directEditor(activity).onCreateInputConnection(info))
+            assertEquals(InputType.TYPE_TEXT_VARIATION_NORMAL, info.inputType and InputType.TYPE_MASK_VARIATION)
+            assertTrue(wifiInput.setComposingText("nihao", 1))
+            assertTrue(wifiInput.commitText("你好😀", 1))
+            assertTrue(connection(directEditor(activity)).deleteSurroundingText(1, 0))
+            assertTrue(directEditor(activity).onKeyDown(KeyEvent.KEYCODE_DPAD_LEFT,
+                KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT)))
         }
-        assertTrue(requireNotNull(f.browser).input().contains("single receiver"))
+        val initialInput = listOf("text" to "你好😀", "key" to "Backspace", "key" to "ArrowLeft")
+        assertEquals(initialInput, requireNotNull(f.browser).receivedInput())
         f.onUi { activity, editor ->
             f.connectIncoming(selectBluetooth = false)
             assertTrue(activity.findViewById<View>(R.id.remote_draft_controls).isShown)
@@ -232,13 +252,21 @@ class BluetoothKeyboardUiTest {
             selectDevice(activity, 0)
             assertTrue(button(activity, R.id.bluetooth_keyboard_control_keys).isEnabled)
             selectDevice(activity, 1)
-            assertFalse(button(activity, R.id.bluetooth_keyboard_control_keys).isEnabled)
+            assertTrue(button(activity, R.id.bluetooth_keyboard_control_keys).isEnabled)
             assertEquals("selected browser", editor.text.toString())
             assertTrue(f.backend.reports.isEmpty())
         }
-        assertFalse(requireNotNull(f.browser).input().contains("selected browser"))
+        assertEquals(initialInput, requireNotNull(f.browser).receivedInput())
         f.onUi { activity, _ -> sendWithEnter(activity) }
-        assertTrue(requireNotNull(f.browser).input().contains("selected browser"))
+        val afterDraft = initialInput + ("text" to "selected browser")
+        assertEquals(afterDraft, requireNotNull(f.browser).receivedInput())
+        f.onUi { activity, editor ->
+            assertTrue(connection(editor).commitText("a汉", 1))
+            sendWithEnter(activity)
+            assertEquals("", editor.text.toString())
+            assertTrue(f.backend.reports.isEmpty())
+        }
+        assertEquals(afterDraft + ("text" to "a汉"), requireNotNull(f.browser).receivedInput())
         f.onUi { activity, _ ->
             assertTrue(button(activity, R.id.bluetooth_keyboard_disconnect).performClick())
             val immediate = activity.findViewById<SwitchCompat>(R.id.bluetooth_keyboard_immediate)

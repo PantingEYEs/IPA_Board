@@ -1,5 +1,6 @@
 package com.example.ipa_board.lan
 
+import com.example.ipa_board.bluetooth.HidTextEncoder
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
@@ -16,6 +17,7 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlin.math.abs
 
 /** Short-lived HTTP server for explicitly shared pages on the same Wi-Fi subnet. */
 internal class LanEditorServer(
@@ -24,7 +26,8 @@ internal class LanEditorServer(
     private val assets: Map<String, Response>,
     private val routes: Map<String, (ByteArray) -> Response>,
     preferredPort: Int = PREFERRED_PORT,
-    private val onReceiversChanged: () -> Unit = {}
+    private val onReceiversChanged: () -> Unit = {},
+    private val clockNanos: () -> Long = System::nanoTime
 ) : Closeable {
     data class Response(val status: Int, val type: String, val body: ByteArray) {
         companion object {
@@ -35,9 +38,14 @@ internal class LanEditorServer(
         }
     }
 
-    private data class Input(val id: Long, val text: String)
+    private data class Input(val id: Long, val payload: String)
     data class Browser(val id: String, val number: Int)
-    private data class Receiver(val browser: Browser, var seenAt: Long, val input: ArrayDeque<Input> = ArrayDeque())
+    private data class Receiver(
+        val browser: Browser,
+        var seenAt: Long,
+        var focus: Int = 0,
+        val input: ArrayDeque<Input> = ArrayDeque()
+    )
 
     private val listener = try {
         bindListener(address, preferredPort)
@@ -60,7 +68,7 @@ internal class LanEditorServer(
                 val client = try {
                     listener.accept()
                 } catch (_: SocketTimeoutException) {
-                    synchronized(this) { removeExpiredReceivers(System.nanoTime()) }
+                    synchronized(this) { removeExpiredReceivers(clockNanos()) }
                     continue
                 } catch (_: IOException) {
                     break
@@ -129,7 +137,8 @@ internal class LanEditorServer(
                         offset += count
                     }
                     handlePost(request[1], headers["x-ipa-session"].orEmpty(),
-                        headers["x-ipa-after"]?.toLongOrNull() ?: 0, content)
+                        headers["x-ipa-after"]?.toLongOrNull() ?: 0,
+                        headers["x-ipa-focus"]?.toIntOrNull() ?: 0, content)
                 }
             }
         } catch (_: IllegalArgumentException) {
@@ -156,13 +165,13 @@ internal class LanEditorServer(
     }
 
     @Synchronized
-    private fun handlePost(path: String, session: String, after: Long, content: ByteArray): Response {
+    private fun handlePost(path: String, session: String, after: Long, focus: Int, content: ByteArray): Response {
         if (!accepting) return Response.text(503, "Session ended.")
-        val now = System.nanoTime()
+        val now = clockNanos()
         removeExpiredReceivers(now)
         return when (path) {
-            SESSION_PATH -> startSession(now)
-            INPUT_PATH -> readInput(session, after, now)
+            SESSION_PATH -> startSession(session, now)
+            INPUT_PATH -> readInput(session, after, focus, now)
             DISCONNECT_PATH -> {
                 if (receivers.remove(session) != null) onReceiversChanged()
                 Response.json("{}")
@@ -171,30 +180,55 @@ internal class LanEditorServer(
         }
     }
 
-    private fun startSession(now: Long): Response {
+    private fun startSession(session: String, now: Long): Response {
+        receivers[session]?.let { receiver ->
+            receiver.seenAt = now
+            receiver.input.clear()
+            return sessionResponse(receiver.browser)
+        }
         if (receivers.size >= MAX_RECEIVERS) return Response.text(503, "Too many connected browsers.")
-        val browser = Browser(UUID.randomUUID().toString(), nextBrowser++)
+        val id = session.takeIf { runCatching { UUID.fromString(it).toString() == it }.getOrDefault(false) }
+            ?: UUID.randomUUID().toString()
+        val browser = Browser(id, nextBrowser++)
         receivers[browser.id] = Receiver(browser, now)
         onReceiversChanged()
-        return Response.json("""{"session":"${browser.id}","browser":${browser.number}}""")
+        return sessionResponse(browser)
+    }
+
+    private fun sessionResponse(browser: Browser) = Response.json("""{"session":"${browser.id}","browser":${browser.number}}""")
+
+    fun sendText(browserId: String, text: String): Boolean =
+        enqueueInput(browserId, """"text":${jsonString(text)}""")
+
+    fun sendKey(browserId: String, stroke: HidTextEncoder.Stroke): Boolean {
+        val key = HidTextEncoder.browserKey(stroke) ?: return false
+        return enqueueInput(browserId, """"key":${jsonString(key)},"modifiers":${stroke.modifiers}""")
     }
 
     @Synchronized
-    fun sendText(browserId: String, text: String): Boolean {
-        removeExpiredReceivers(System.nanoTime())
+    private fun enqueueInput(browserId: String, payload: String): Boolean {
+        val now = clockNanos()
+        removeExpiredReceivers(now)
         val receiver = receivers[browserId] ?: return false
-        if (!accepting || receiver.input.size >= MAX_PENDING_INPUT) return false
-        receiver.input.addLast(Input(++inputRevision, text))
+        if (!accepting || receiver.focus <= 0 || receiver.input.size >= MAX_PENDING_INPUT) return false
+        receiver.input.addLast(Input(++inputRevision, payload))
         return true
     }
 
-    private fun readInput(session: String, after: Long, now: Long): Response {
+    private fun readInput(session: String, after: Long, focus: Int, now: Long): Response {
         val receiver = receivers[session] ?: return Response.json("""{"receiving":false,"events":[]}""")
         receiver.seenAt = now
+        // A signed revision describes one focused field, or a period with no editable field.
+        // Discard the preceding field's queue and ignore polls that arrive after a newer focus.
+        if (abs(focus.toLong()) > abs(receiver.focus.toLong())) {
+            receiver.focus = focus
+            receiver.input.clear()
+        }
+        if (focus <= 0 || focus != receiver.focus) return Response.json("""{"receiving":true,"events":[]}""")
         val input = receiver.input
         while (input.firstOrNull()?.let { it.id <= after } == true) input.removeFirst()
         val events = input.joinToString(",") { event ->
-            """{"id":${event.id},"text":${jsonString(event.text)}}"""
+            """{"id":${event.id},${event.payload}}"""
         }
         return Response.json("""{"receiving":true,"events":[$events]}""")
     }
@@ -208,7 +242,7 @@ internal class LanEditorServer(
         value.forEach { character ->
             when (character) {
                 '"', '\\' -> append('\\').append(character)
-                in '\u0000'..'\u001f' -> append("\\u").append(character.code.toString(16).padStart(4, '0'))
+                in '\u0000'..'\u001f', in '\ud800'..'\udfff' -> append("\\u").append(character.code.toString(16).padStart(4, '0'))
                 else -> append(character)
             }
         }
@@ -248,7 +282,7 @@ internal class LanEditorServer(
         private val SESSION_PATHS = setOf(SESSION_PATH, INPUT_PATH, DISCONNECT_PATH)
         private const val MAX_RECEIVERS = 16
         private const val MAX_PENDING_INPUT = 64
-        private val INPUT_TIMEOUT = TimeUnit.SECONDS.toNanos(8)
+        private val INPUT_TIMEOUT = TimeUnit.MINUTES.toNanos(2)
 
         private fun bindListener(address: Inet4Address, port: Int): ServerSocket = ServerSocket().apply {
             try {

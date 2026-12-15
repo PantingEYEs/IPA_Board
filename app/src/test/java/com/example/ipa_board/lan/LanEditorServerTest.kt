@@ -1,5 +1,6 @@
 package com.example.ipa_board.lan
 
+import com.example.ipa_board.bluetooth.HidTextEncoder
 import org.junit.Assert.*
 import org.junit.Test
 import java.net.Inet4Address
@@ -7,6 +8,8 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 class LanEditorServerTest {
     private fun ipv4(address: String) = InetAddress.getByName(address) as Inet4Address
@@ -54,7 +57,8 @@ class LanEditorServerTest {
             synchronized(requests) { requests += data.decodeToString() }
             LanEditorServer.Response.text(200, "Saved")
         })
-        LanEditorServer(ipv4("127.0.0.1"), 8, assets, routes).use { server ->
+        val clock = AtomicLong()
+        LanEditorServer(ipv4("127.0.0.1"), 8, assets, routes, clockNanos = clock::get).use { server ->
             val url = URI(server.url)
             val host = url.rawAuthority
             fun exchange(request: String): String = Socket(url.host, url.port).use { socket ->
@@ -62,11 +66,13 @@ class LanEditorServerTest {
                 socket.getOutputStream().write(request.toByteArray())
                 socket.getInputStream().readBytes().decodeToString()
             }
-            fun post(path: String, session: String = "", after: Long = 0, origin: String = server.url, authority: String = host) = exchange(
+            fun post(path: String, session: String = "", after: Long = 0, origin: String = server.url,
+                     authority: String = host, focus: Int = 1) = exchange(
                 "POST $path HTTP/1.1\r\nHost: $authority\r\nOrigin: $origin\r\n" +
-                "X-IPA-Session: $session\r\nX-IPA-After: $after\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}")
-            fun connect(): String {
-                val response = post("/api/session")
+                "X-IPA-Session: $session\r\nX-IPA-After: $after\r\nX-IPA-Focus: $focus\r\n" +
+                "Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{}")
+            fun connect(previous: String = ""): String {
+                val response = post("/api/session", previous)
                 assertTrue(response.startsWith("HTTP/1.1 200"))
                 val body = response.substringAfter("\r\n\r\n")
                 val match = requireNotNull(Regex("""\{"session":"([a-f0-9-]+)","browser":\d+\}""").matchEntire(body))
@@ -80,26 +86,50 @@ class LanEditorServerTest {
             assertTrue(post("/api/popup/save").endsWith("Saved"))
             assertEquals(listOf("{}"), synchronized(requests) { requests.toList() })
 
-            assertFalse(server.sendText("missing", "Disconnected"))
+            val empty = """{"receiving":true,"events":[]}"""
+            assertFalse(server.sendText("missing", "x"))
             val first = connect()
-            assertTrue(server.sendText(first, "你好😀\n"))
+            assertFalse(server.sendText(first, "click a field first"))
+            assertTrue(post("/api/input", first).endsWith(empty))
+            assertTrue(server.sendText(first, "A中文😀\n"))
+            assertTrue(server.sendKey(first, HidTextEncoder.Stroke(0x50)))
+            assertTrue(server.sendKey(first, HidTextEncoder.Stroke(0x2a)))
             val pending = post("/api/input", first)
-            assertTrue(pending.endsWith("""{"receiving":true,"events":[{"id":1,"text":"你好😀\u000a"}]}"""))
+            assertTrue(pending.endsWith("""{"receiving":true,"events":[{"id":1,"text":"A中文\ud83d\ude00\u000a"},{"id":2,"key":"ArrowLeft","modifiers":0},{"id":3,"key":"Backspace","modifiers":0}]}"""))
             assertEquals(pending, post("/api/input", first))
-            assertTrue(post("/api/input", first, 1).endsWith("""{"receiving":true,"events":[]}"""))
+            assertTrue(post("/api/input", first, 3).endsWith(empty))
             val second = connect()
             assertNotEquals(first, second)
             assertEquals(listOf(first, second), server.browsers.map { it.id })
-            assertTrue(post("/api/input", second).endsWith("""{"receiving":true,"events":[]}"""))
-            assertTrue(server.sendText(second, "Second browser only"))
-            assertTrue(post("/api/input", second).contains("Second browser only"))
-            assertTrue(post("/api/input", first).endsWith("""{"receiving":true,"events":[]}"""))
-            assertTrue(server.sendText(first, "First browser only"))
-            assertTrue(post("/api/input", first).contains("First browser only"))
-            assertFalse(post("/api/input", second).contains("First browser only"))
+            assertTrue(post("/api/input", second).endsWith(empty))
+            assertTrue(server.sendText(second, "B"))
+            assertTrue(post("/api/input", second).contains("\"text\":\"B\""))
+            assertTrue(post("/api/input", first).endsWith(empty))
+            assertTrue(server.sendText(first, "C"))
+            assertTrue(post("/api/input", first).contains("\"text\":\"C\""))
+            assertFalse(post("/api/input", second).contains("\"text\":\"C\""))
             assertTrue(post("/api/disconnect", first).startsWith("HTTP/1.1 200"))
-            assertFalse(server.sendText(first, "Disconnected"))
+            assertFalse(server.sendText(first, "x"))
             assertEquals(listOf(second), server.browsers.map { it.id })
+
+            clock.set(TimeUnit.SECONDS.toNanos(15))
+            assertTrue(server.sendText(second, "after fifteen seconds"))
+            assertTrue(post("/api/input", second).contains("\"text\":\"after fifteen seconds\""))
+            assertTrue(post("/api/input", second, focus = 2).endsWith(empty))
+            assertTrue(server.sendText(second, "second field"))
+            assertTrue(post("/api/input", second, focus = 1).endsWith(empty))
+            assertTrue(post("/api/input", second, focus = 2).contains("\"text\":\"second field\""))
+            assertTrue(post("/api/input", second, focus = -3).endsWith(empty))
+            assertFalse(server.sendKey(second, HidTextEncoder.Stroke(0x2a)))
+            assertTrue(post("/api/input", second, focus = 4).endsWith(empty))
+            assertEquals(listOf(second), server.browsers.map { it.id })
+
+            clock.addAndGet(TimeUnit.MINUTES.toNanos(3))
+            assertTrue(post("/api/input", second).endsWith("""{"receiving":false,"events":[]}"""))
+            assertEquals(second, connect(second))
+            assertTrue(post("/api/input", second, focus = 4).endsWith(empty))
+            assertTrue(server.sendText(second, "y"))
+            assertTrue(post("/api/input", second, focus = 4).contains("\"text\":\"y\""))
         }
     }
 }

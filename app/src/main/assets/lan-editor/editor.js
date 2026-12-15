@@ -5,6 +5,11 @@ const canvas = ui.canvas;
 const drawing = canvas.getContext("2d");
 let session = "";
 let receivedThrough = 0;
+let connectionAttempt = 0;
+let pollAttempt = 0;
+let inputConnected = false;
+let inputTarget = null;
+let focusRevision = 1;
 let page = null;
 let pageId = "";
 let key = null;
@@ -19,13 +24,14 @@ function message(text, error = false) {
   ui.message.dataset.error = String(error);
 }
 
-async function api(path, data = {}) {
+async function api(path, data = {}, headers = {}) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 7000);
   try {
     const response = await fetch("/api/" + path, {
       method: "POST",
-      headers: {"Content-Type": "application/json", "X-IPA-Session": session, "X-IPA-After": String(receivedThrough)},
+      headers: {"Content-Type": "application/json", "X-IPA-Session": session,
+        "X-IPA-After": String(receivedThrough), ...headers},
       body: JSON.stringify(data),
       cache: "no-store",
       signal: controller.signal
@@ -131,17 +137,18 @@ function renderItems() {
     label.title = label.textContent;
     for (const field of ["x", "y", "radius"]) {
       const input = document.createElement("input");
-      input.type = "number";
-      input.step = "any";
-      if (field === "radius") input.min = "0";
+      input.type = "text";
+      input.inputMode = "decimal";
       input.value = String(round(item[field]));
       input.setAttribute("aria-label", `Item ${index + 1} ${field}`);
-      input.onchange = () => {
-        const value = input.valueAsNumber;
-        if (!Number.isFinite(Math.fround(value)) || (field === "radius" && Math.fround(value) <= 0)) {
+      const commitValue = () => {
+        const raw = input.value.trim();
+        if (input.value === String(round(item[field]))) return;
+        const value = /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw) ? Math.fround(Number(raw)) : NaN;
+        if (!Number.isFinite(value) || (field === "radius" && value <= 0)) {
           message("Enter finite coordinates and a positive radius.", true);
         } else {
-          item[field] = Math.fround(value);
+          item[field] = value;
           diameter.textContent = String(round(item.radius * 2));
           message("");
           draw();
@@ -149,6 +156,9 @@ function renderItems() {
         input.value = String(round(item[field]));
         controls();
       };
+      input.onchange = commitValue;
+      // Programmatic range edits dispatch input, but browsers may skip change on blur.
+      input.onblur = commitValue;
       row.insertCell().append(input);
     }
     const diameter = row.insertCell();
@@ -285,50 +295,84 @@ async function openPage(id, restoreKey = false) {
   }
 }
 
-async function connectBrowser() {
+function focusedRemoteEditor() {
+  const target = document.activeElement;
+  return !document.hidden && document.hasFocus() && ui.editor.contains(target) &&
+    target.matches("textarea, input[type=text], input[type=search], input[type=url], input[type=tel]") &&
+    !target.matches(":disabled, [readonly]") ? target : null;
+}
+
+function updateInputFocus(refresh = false) {
+  const target = focusedRemoteEditor();
+  const changed = inputTarget !== target;
+  if (changed) {
+    inputTarget = target;
+    ++focusRevision;
+  }
+  if (inputConnected && (changed || refresh)) pollRemoteInput(++pollAttempt);
+}
+
+async function connectBrowser(loadSettings = !session) {
+  const attempt = ++connectionAttempt;
+  inputConnected = false;
+  ++pollAttempt;
   ui["retry-connection"].hidden = true;
-  message("");
+  if (loadSettings) message("");
   try {
     const connection = await api("session");
+    if (attempt !== connectionAttempt) return;
     session = connection.session;
     receivedThrough = 0;
     ui.editor.hidden = false;
     ui.connection.textContent = `Connected · Browser ${connection.browser}`;
-    pollRemoteInput(session);
-    await loadPopupPages();
+    updateInputFocus();
+    inputConnected = true;
+    pollRemoteInput(++pollAttempt);
+    if (loadSettings) await loadPopupPages();
   } catch (error) {
-    session = "";
+    if (attempt !== connectionAttempt) return;
     ui.connection.textContent = "Disconnected";
-    message(error.message, true);
+    if (loadSettings) message(error.message, true);
     ui["retry-connection"].hidden = false;
+    if (session) setTimeout(() => {
+      if (attempt === connectionAttempt) connectBrowser(false);
+    }, 1500);
   }
 }
 
-async function pollRemoteInput(activeSession) {
-  if (session !== activeSession) return;
+async function pollRemoteInput(attempt) {
+  if (attempt !== pollAttempt) return;
+  if (inputTarget !== focusedRemoteEditor()) {
+    updateInputFocus();
+    return;
+  }
+  const target = inputTarget;
   try {
-    const result = await api("input");
-    if (session !== activeSession) return;
+    const result = await api("input", {}, {"X-IPA-Focus": String(target ? focusRevision : -focusRevision)});
+    if (attempt !== pollAttempt) return;
     if (!result.receiving) {
-      ui["input-status"].textContent = "Input receiver disconnected";
-      ui["retry-connection"].hidden = false;
+      ui["input-status"].textContent = "Reconnecting…";
+      connectBrowser(false);
       return;
     }
-    ui["input-status"].textContent = "Ready for phone input";
-    const target = ui["remote-text"];
+    ui["input-status"].textContent = target ? "Ready for phone input" : "Click a text field to receive phone input";
+    ui["retry-connection"].hidden = true;
     for (const event of result.events) {
       if (event.id <= receivedThrough) continue;
-      target.setRangeText(event.text, target.selectionStart, target.selectionEnd, "end");
-      target.dispatchEvent(new InputEvent("input", {bubbles: true, data: event.text, inputType: "insertText"}));
       receivedThrough = event.id;
+      if (!target || target !== focusedRemoteEditor()) continue;
+      if (typeof event.text === "string") applyRemoteText(target, event.text);
+      else applyRemoteKey(target, event);
     }
   } catch (_) {
+    if (attempt !== pollAttempt) return;
     ui["input-status"].textContent = "Waiting for phone…";
+    ui["retry-connection"].hidden = false;
   }
-  setTimeout(() => pollRemoteInput(activeSession), 300);
+  setTimeout(() => pollRemoteInput(attempt), 300);
 }
 
-ui["retry-connection"].onclick = connectBrowser;
+ui["retry-connection"].onclick = () => connectBrowser();
 
 async function loadPopupPages() {
   if (busy) return;
@@ -381,6 +425,9 @@ window.addEventListener("beforeunload", event => {
   if (dirty()) { event.preventDefault(); event.returnValue = ""; }
 });
 window.addEventListener("pagehide", () => {
+  inputConnected = false;
+  ++connectionAttempt;
+  ++pollAttempt;
   if (!session) return;
   fetch("/api/disconnect", {
     method: "POST", keepalive: true, body: "{}",
@@ -388,4 +435,10 @@ window.addEventListener("pagehide", () => {
   }).catch(() => {});
 });
 window.addEventListener("pageshow", event => { if (event.persisted) connectBrowser(); });
+for (const event of ["focusin", "focusout"]) {
+  document.addEventListener(event, () => queueMicrotask(updateInputFocus));
+}
+window.addEventListener("focus", () => updateInputFocus(true));
+window.addEventListener("blur", () => updateInputFocus());
+document.addEventListener("visibilitychange", () => updateInputFocus(!document.hidden));
 connectBrowser();

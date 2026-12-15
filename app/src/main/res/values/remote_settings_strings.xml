@@ -17,5 +17,6 @@
     <string name="remote_settings_bluetooth_name">%1$s · Bluetooth</string>
     <string name="remote_settings_input_device">Input device</string>
     <string name="remote_settings_enter_to_send">Press Enter to send the visible text.</string>
-    <string name="remote_settings_send_failed">Browser input is unavailable. Check the connection and try again.</string>
+    <string name="remote_settings_send_failed">Browser input is unavailable. Check the connection and click an editable field in the browser.</string>
+    <string name="remote_settings_wifi_mapping_help">Click a text field in the browser to receive text. Modifiers apply to control keys.</string>
 </resources>

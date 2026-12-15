@@ -44,13 +44,8 @@ class RemoteKeyboardEditText @JvmOverloads constructor(
             if (!value) cancelSending()
             renewConnection()
         }
-    internal var wifiInput = false
-        set(value) {
-            if (field == value) return
-            field = value
-            renewConnection()
-        }
     internal var directInput = false
+    internal var allowDirectComposition = false
     internal var sendOnEnter = false
     private val sendsImmediately get() = mode == Mode.IMMEDIATE
     val isSending: Boolean get() = pendingSend != null
@@ -163,10 +158,11 @@ class RemoteKeyboardEditText @JvmOverloads constructor(
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         val base = super.onCreateInputConnection(outAttrs) ?: return null
-        if (wifiInput) outAttrs.privateImeOptions = null
-        if (directInput && !wifiInput) {
-            // HID needs committed characters. The hidden editor cannot display preedit text.
-            outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+        if (directInput) {
+            if (!allowDirectComposition) {
+                // Keep HID in direct-entry mode. Wi-Fi can forward committed Unicode candidates.
+                outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            }
             outAttrs.imeOptions = outAttrs.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         }
         if (sendOnEnter) {
@@ -204,7 +200,7 @@ class RemoteKeyboardEditText @JvmOverloads constructor(
         keyEvent(event) { super.onKeyUp(keyCode, event) }
 
     override fun onKeyMultiple(keyCode: Int, repeatCount: Int, event: KeyEvent): Boolean =
-        if (canEdit() && (wifiInput || !sendsImmediately || !text.isNullOrEmpty()))
+        if (canEdit() && (!sendsImmediately || !text.isNullOrEmpty()))
             super.onKeyMultiple(keyCode, repeatCount, event) else false
 
     private fun keyEvent(event: KeyEvent, local: () -> Boolean): Boolean {
@@ -213,15 +209,6 @@ class RemoteKeyboardEditText @JvmOverloads constructor(
             (event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) sendDraft()
             return true
-        }
-        if (wifiInput) {
-            val revision = textRevision
-            val handled = local()
-            if (sendsImmediately && handled && event.action == KeyEvent.ACTION_DOWN &&
-                revision != textRevision && !explicitRetryRequired) {
-                sendDraft()
-            }
-            return handled
         }
         if (!sendsImmediately || !text.isNullOrEmpty()) return local()
         if (KeyEvent.isModifierKey(event.keyCode)) return true
@@ -316,7 +303,7 @@ class RemoteKeyboardEditText @JvmOverloads constructor(
         private fun deletion(before: Int, after: Int, local: () -> Boolean): Boolean = edit {
             when {
                 before < 0 || after < 0 -> false
-                wifiInput || !sendsImmediately || !text.isNullOrEmpty() -> local()
+                !sendsImmediately || !text.isNullOrEmpty() -> local()
                 before == 0 && after == 0 -> true
                 before == 1 && after == 0 -> sendKey(0x2A, 0)
                 before == 0 && after == 1 -> sendKey(0x4C, 0)

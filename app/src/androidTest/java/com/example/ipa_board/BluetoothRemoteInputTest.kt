@@ -90,39 +90,6 @@ class BluetoothRemoteInputTest {
         f.finishRequest(true)
     }
 
-    @Test fun wifiUsesTheSelectedSendModeAndPreservesCommittedUnicode() =
-        withEditor(RemoteKeyboardEditText.Mode.MANUAL) { f ->
-            f.editor.privateImeOptions = "bluetooth-editor-marker"
-            f.editor.wifiInput = true
-            val info = EditorInfo()
-            val wifi = f.connection(info)
-            assertNull(info.privateImeOptions)
-            assertTrue(wifi.setComposingText("ni", 1))
-            assertTrue(f.requests.isEmpty())
-            assertTrue(wifi.commitText("你 😀\n", 1))
-            assertTrue(f.requests.isEmpty())
-            assertTrue(f.editor.sendDraft())
-            assertEquals(listOf("你 😀\n"), f.requests.map { it.text })
-            assertTrue(f.keys.isEmpty())
-            f.finishRequest(true)
-
-            f.editor.wifiInput = false
-            assertFalse(wifi.commitText("stale", 1))
-            val bluetoothInfo = EditorInfo()
-            assertTrue(f.connection(bluetoothInfo).commitText("next", 1))
-            assertEquals("bluetooth-editor-marker", bluetoothInfo.privateImeOptions)
-            assertEquals(1, f.requests.size)
-            assertTrue(f.editor.sendDraft())
-            assertEquals(listOf("你 😀\n", "next"), f.requests.map { it.text })
-            f.finishRequest(true)
-
-            f.editor.wifiInput = true
-            f.editor.mode = RemoteKeyboardEditText.Mode.IMMEDIATE
-            assertTrue(f.connection().commitText("immediate", 1))
-            assertEquals("immediate", f.requests.last().text)
-            f.finishRequest(true)
-        }
-
     @Test fun manualEnterSendsVisibleTextWithoutAppendingANewline() =
         withEditor(RemoteKeyboardEditText.Mode.MANUAL) { f ->
             f.editor.sendOnEnter = true
