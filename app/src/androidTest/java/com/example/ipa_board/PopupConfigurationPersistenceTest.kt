@@ -1,14 +1,57 @@
 package com.example.ipa_board
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.example.ipa_board.lan.PopupWebEditor
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Pure JSON contracts; no user state or system clipboard is touched. */
+/** JSON and isolated page persistence contracts. */
 @RunWith(AndroidJUnit4::class)
 class PopupConfigurationPersistenceTest {
+    @Test fun webEditorSavesOnlyPopupGeometryAndRejectsConflictingPageChanges() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val groupState = PageGroupTestState(context)
+        val popup = PopupConfiguration.default().copy(items = listOf(
+            PopupItem(PopupPoint(15f, 15f), 8f, LongPressItem("ə")),
+            PopupItem(PopupPoint(35f, 35f), 12f, LongPressItem(action = KeyAction.REPEAT_BACKSPACE))))
+        val key = KeySlot(1f, "a", longPressText = "classic", multifunctionMode = MultifunctionMode.POPUP,
+            popupConfiguration = popup)
+        val layout = KeyboardLayout("Web fixture",
+            listOf(RowLayout(1f, listOf(key, KeySlot(1f, "b")))), split = SplitLayoutConfig(enabled = true))
+        val file = LayoutFileManager.createLayout(context, "web-popup-${java.util.UUID.randomUUID()}", layout)
+        try {
+            val editor = PopupWebEditor(context)
+            fun request(path: String, body: JSONObject) = editor.request("/api/$path", body.toString().toByteArray())
+            val id = JSONObject().put("id", file)
+            val data = JSONObject(request("page", id).body.decodeToString())
+            val revision = data.getString("revision")
+            val geometry = JSONArray().put(JSONObject().put("x", 20).put("y", 25).put("radius", 10))
+                .put(JSONObject().put("x", 35).put("y", 35).put("radius", 12))
+            val save = JSONObject().put("id", file).put("revision", revision)
+                .put("row", 0).put("key", 0).put("items", geometry)
+            geometry.getJSONObject(0).put("radius", 0)
+            assertEquals(400, request("save", save).status)
+            geometry.getJSONObject(0).put("radius", 10).put("x", 100)
+            assertEquals(400, request("save", save).status)
+
+            geometry.getJSONObject(0).put("x", 20)
+            assertEquals(200, request("save", save).status)
+            val updated = LayoutFileManager.loadLayout(context, file)!!
+            assertEquals(layout.copy(rows = listOf(RowLayout(1f, listOf(
+                key.copy(popupConfiguration = popup.copy(items = listOf(
+                    popup.items[0].copy(center = PopupPoint(20f, 25f), radius = 10f), popup.items[1]))),
+                KeySlot(1f, "b"))))), updated)
+            assertEquals(409, request("save", save).status)
+            assertEquals(updated, LayoutFileManager.loadLayout(context, file))
+        } finally {
+            try { LayoutFileManager.deleteLayout(context, file) } finally { groupState.close() }
+        }
+    }
+
     @Test fun completeAndInactivePopupSettingsRoundTripTogetherWithClassicBindings() {
         val popup = PopupConfiguration(
             vertices = listOf(PopupPoint(-10f, 2f), PopupPoint(5f, 40f), PopupPoint(-20f, 40f), PopupPoint(5f, 2f)),

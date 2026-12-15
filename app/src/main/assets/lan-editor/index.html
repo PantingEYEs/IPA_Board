@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IPA Board · LAN Layout Editor</title>
+  <link rel="stylesheet" href="/editor.css">
+  <script src="/editor.js" defer></script>
+</head>
+<body>
+  <header><span>IPA Board</span><h1>LAN Layout Editor</h1><span id="connection">Pairing required</span></header>
+  <main>
+    <p id="message" role="status" aria-live="polite"></p>
+    <form id="pair" class="card">
+      <label for="code">Pairing code</label>
+      <div class="line">
+        <input id="code" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+        <button class="primary">Connect</button>
+      </div>
+      <p>Enter the code displayed on your phone. Keep IPA Board’s sharing screen open.</p>
+    </form>
+    <div id="editor" hidden>
+      <section class="card" aria-labelledby="keyboard-title">
+        <div class="line top">
+          <h2 id="keyboard-title">Keyboard page</h2>
+          <select id="pages" aria-labelledby="keyboard-title"></select>
+          <button id="reload" type="button">Reload</button>
+        </div>
+        <div id="keys"></div>
+        <p id="key-help">Choose a key with a configured Popup.</p>
+      </section>
+      <div id="popup-editor" class="workspace" hidden>
+        <section class="card preview">
+          <div class="line top">
+            <h2>Popup preview</h2>
+            <span id="key-label"></span>
+            <label class="snap"><input id="snap" type="checkbox" checked> Snap drag to 1 dp</label>
+          </div>
+          <canvas id="canvas" width="760" height="520" aria-label="Popup geometry preview. Use the item table to edit dimensions without dragging."></canvas>
+          <p>Drag an item to move it. The cross marks the anchor. All measurements are in dp.</p>
+        </section>
+        <section class="card inspector">
+          <div class="line top">
+            <h2>Items</h2>
+            <span id="item-count"></span>
+          </div>
+          <div class="table-wrap"><table>
+            <thead><tr><th scope="col">Select</th><th scope="col">Item</th><th scope="col">X</th><th scope="col">Y</th><th scope="col">Radius</th><th scope="col">Diameter</th></tr></thead>
+            <tbody id="items"></tbody>
+          </table></div>
+          <div class="line tools">
+            <button id="align-x" type="button">Align X</button>
+            <button id="align-y" type="button">Align Y</button>
+            <button id="equal-size" type="button">Same size</button>
+          </div>
+          <p>Select at least two items to match the first selected item.</p>
+          <div class="line actions">
+            <button id="discard" type="button">Discard changes</button>
+            <button id="save" type="button" class="primary">Save to IPA Board</button>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>
