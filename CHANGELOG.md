@@ -4,6 +4,9 @@
 
 Android `versionName = 0.0.4-dev`、`versionCode = 4`；范围见 [开发计划](docs/0.0.4-development-plan.md)。
 
+- [PR #79](https://github.com/PantingEYEs/IPA_Board/pull/79) 新增默认输入法切换诊断（合并提交 `05cb96b`）。开启 **Debug diagnostics** 后记录输入法生命周期、系统选中的输入法类别、IPA Board 启用状态和时间。电脑可通过只读 ADB 采样状态变化，断线重连后继续记录。只读模式无需安装诊断包或占用回归备份锁，详见[诊断说明](docs/diagnostics.md#默认输入法切换调查78)。
+- 314 项 JVM 测试、88 项工具测试和 lint 通过。国行三星实机已验证应用日志和独立采样。当前观察中出现过 IPA Board 进程退出和重启，系统仍选中 IPA Board。三星键盘重新接管的触发条件尚待捕捉，[#78](https://github.com/PantingEYEs/IPA_Board/issues/78) 保持开放。
+
 - [PR #77](https://github.com/PantingEYEs/IPA_Board/pull/77) 为键盘页的 **Split** 设置加入默认关闭的 **Allow gestures in blank areas**（合并提交 `376c29a`）。Split 生效后，开启此项可将从中央间隙、裁切空位或 Background 0 两侧开始的手势交给已接入的功能。Pointer Location 仍由自身开关控制，从留白滑进按键不会误触。此版本提供手势入口，远程鼠标操作由 [#76](https://github.com/PantingEYEs/IPA_Board/issues/76) 跟进。
 - API 35 ARM64 模拟器的 Split 专项 47/47 通过，包含设置保存、两侧留白、触摸轨迹及正常按键。测试机的软件与私有数据已恢复并校验，备份已删除。此改动待实机验证，[#34](https://github.com/PantingEYEs/IPA_Board/issues/34) 与 [#74](https://github.com/PantingEYEs/IPA_Board/issues/74) 保持开放。
 
