@@ -5,6 +5,18 @@ import org.junit.Test
 import java.io.IOException
 
 class DiagnosticReporterTest {
+    @Test fun imeSelectionEventsAreOptInAndCarryOnlyClassifiedState() {
+        val events = mutableListOf<DiagnosticEvent>()
+        val reporter = DiagnosticReporter({ 0L }, events::add)
+        val sample = ImeSelectionSnapshot(SelectedIme.SAMSUNG_KEYBOARD, IpaImeAvailability.ENABLED, 1000, 500, 12)
+        reporter.traceImeSelection(DiagnosticStage.IME_SELECTION, sample)
+        assertTrue(events.isEmpty())
+        reporter.enabled = true
+        reporter.traceImeSelection(DiagnosticStage.IME_SELECTION, sample)
+        assertEquals("IME/IME_SELECTION/READY selected=SAMSUNG_KEYBOARD ipa=ENABLED wall_ms=1000 elapsed_ms=500 pid=12",
+            events.single().line())
+    }
+
     @Test fun measurementIsOptionalAndLogsEveryAttemptWithoutLoggingTheResult() {
         var now = 100L
         var clockReads = 0

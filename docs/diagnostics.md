@@ -29,6 +29,16 @@ Clipboard Management 中的 **Sync clipboard when keyboard opens** 默认开启�
 
 测量事件逐次记录，不经过失败事件的 60 秒去重；未被业务层处理的异常使用固定失败分类和耗时，保留原异常控制流。关闭日志后同步仍执行且不输出；关闭启动同步开关则既不补读也不产生该耗时事件。原有复制监听及面板补读不受此开关影响。当前不记录剪贴板文字、来源、指纹或异常细节，也不将启动补读视作 #15 所有可能原因已解决。
 
+## 默认输入法切换调查（#78）
+
+开启 **Debug diagnostics** 后，IME 创建、绑定、解绑、窗口显示／隐藏和销毁时会记录当前默认输入法类别、IPA Board 的启用状态、系统时间、单调时钟及进程 ID。服务存活期间也观察系统默认输入法选择的变化。日志仅记录固定类别和数值。窗口隐藏本身只能说明窗口不可见。
+
+实机试用可以通过 `tools/regression.py run --serial DEVICE_SERIAL --no-build --ime-observation NEW_PRIVATE_DIRECTORY` 启动。它备份当前安装和私有数据，只覆盖安装调试 APK，不清空使用中的数据。出现 `IME observation ready` 后，在手机上开启诊断并通过系统界面选择 IPA Board。电脑每两秒只读采样默认项、IPA Board 是否启用以及进程 ID，仅保存变化到私有目录中的 `ime-state.jsonl`。短于采样间隔的变化可能漏记。
+
+出现故障后，先导出应用日志并留存电脑记录，再在该目录创建 `finish` 文件来结束观察。工具随后恢复并校验原 APK 和私有数据并清理备份。系统输入法选择等临时状态沿用回归工具的内存保护。中断导致恢复未完成时，先按 [测试流程](testing.md) 查找并恢复待处理的备份。观察日志存放在仓库外。
+
+只需长期观察系统选项时，运行 `tools/regression.py observe-ime NEW_PRIVATE_DIRECTORY --serial DEVICE_SERIAL`。这一模式通过 ADB 读取状态，无需安装诊断版或占用回归备份锁。有线连接中断时记录读取失败，重连后继续采样。在目录内创建 `finish` 或停止电脑端进程即可结束采样。应用侧的新日志字段仍需运行包含该诊断代码的版本。
+
 ## 维护和剔除
 
 - `diagnostics/DiagnosticReporter.kt` 管理固定词汇、失败分类、嵌套阶段、限频和无副作用输出；`diagnostics/AppDiagnostics.kt` 是唯一 Logcat 适配器、模式入口及请求快照定义。

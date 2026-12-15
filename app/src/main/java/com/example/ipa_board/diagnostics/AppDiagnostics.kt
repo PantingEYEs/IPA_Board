@@ -46,6 +46,9 @@ object AppDiagnostics {
         }
     }
 
+    internal fun traceImeSelection(stage: DiagnosticStage, snapshot: ImeSelectionSnapshot) =
+        reporter.traceImeSelection(stage, snapshot)
+
     fun getLogFileSize(context: Context): Long {
         val file = java.io.File(context.filesDir, LOG_FILE_NAME)
         return if (file.exists()) file.length() else 0L
