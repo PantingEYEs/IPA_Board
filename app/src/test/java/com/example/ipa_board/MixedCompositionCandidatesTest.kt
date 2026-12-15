@@ -6,7 +6,7 @@ import org.junit.Test
 
 class MixedCompositionCandidatesTest {
     private data class Request(val raw: String, val before: String, val after: String)
-    private class Engine(private val answer: (String) -> List<Candidate>) : QueryEngine {
+    private open class Engine(private val answer: (String) -> List<Candidate>) : QueryEngine {
         val requests = mutableListOf<Request>()
         override fun query(raw: String) = answer(raw)
         override fun query(raw: String, beforeCursor: String, afterCursor: String): List<Candidate> {
@@ -30,6 +30,19 @@ class MixedCompositionCandidatesTest {
         val engine = Engine { native }
         assertEquals(native, query(engine, "n'"))
         assertEquals("n'", engine.requests.single().raw)
+    }
+
+    @Test fun mozcQueriesHyphenatedRomajiWholeAndKeepsSurroundingLiteralsInMixedInput() {
+        val native = listOf(Candidate("コーヒー", "日"))
+        val engine = object : Engine({ if (it == "ko-hi-") native else emptyList() }) {
+            override val segmentPattern get() = MozcRomajiInput.segmentPattern
+            override fun acceptsInput(raw: String): Boolean = MozcRomajiInput.accepts(raw)
+        }
+        assertEquals(native, query(engine, "ko-hi-"))
+        assertEquals("中文😀-コーヒー123!", query(engine, "中文😀-ko-hi-123!").single().text)
+        assertTrue(query(engine, "12-3").isEmpty())
+        assertEquals(listOf(Request("ko-hi-", "", ""), Request("ko-hi-", "中文😀-", "123!")), engine.requests)
+        assertEquals(listOf("ko", "hi-"), engine.segmentPattern.findAll("ko--hi-").map { it.value }.toList())
     }
 
     @Test fun preservesChineseEmojiNumbersAndLeadingAndTrailingPunctuation() {

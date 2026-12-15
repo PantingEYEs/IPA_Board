@@ -52,6 +52,36 @@ class MozcUpstreamRuntimeTest {
         assertTrue(engine.query("NIHONGO").any { it.text == "日本語" })
     }
 
+    @Test fun hyphenatedRomajiCommitsLongVowelsWithEitherSegmentationSetting() {
+        CoordinatorFixture().use { fixture ->
+            val raw = "ko-hi-"
+            for (segmentation in listOf(false, true)) {
+                val features = setOf(EngineFeature.JAPANESE_CONVERSION)
+                fixture.setFeatures(if (segmentation) features + EngineFeature.SEGMENTATION else features)
+                val results = fixture.query(raw).await()
+                val selected = requireNotNull(results.firstOrNull {
+                    it.text == "コーヒー" && it.language == "日" && it.consumption == null
+                }) { "Missing full Japanese long-vowel candidate with segmentation=$segmentation" }
+                instrumentation.runOnMainSync {
+                    val editor = EditText(instrumentation.targetContext)
+                    val connection = requireNotNull(editor.onCreateInputConnection(EditorInfo()))
+                    val controller = CompositionController({ connection }, { _, _ -> }, {})
+                    try {
+                        controller.input(raw)
+                        controller.acceptResults(controller.revision, results)
+                        assertTrue(controller.select(selected))
+                        assertEquals("コーヒー", editor.text.toString())
+                        assertTrue(controller.raw.isEmpty())
+                    } finally { controller.finish() }
+                }
+            }
+            assertTrue(fixture.query("中文😀:ko-hi-123!").await().any {
+                it.text == "中文😀:コーヒー123!" && it.language == "日" && it.consumption == null
+            })
+            assertTrue(fixture.query("12-3").await().none { "日" in it.language.split('/') })
+        }
+    }
+
     @Test fun partialSelectionConsumesOnlyItsVerifiedRomajiPrefixAndKeepsAFullChoice() {
         val raw = "watashihanihonjin"
         val results = engine.query(raw)

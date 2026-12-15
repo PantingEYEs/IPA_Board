@@ -8,6 +8,9 @@ import com.example.ipa_board.ime.ProtoWire.value
 import com.example.ipa_board.ime.ProtoWire.text
 
 internal class MozcEngine(context: Context) : QueryEngine {
+    override val segmentPattern get() = MozcRomajiInput.segmentPattern
+    override fun acceptsInput(raw: String): Boolean = MozcRomajiInput.accepts(raw)
+
     private val n = ProtoWire::number
     private val m = ProtoWire::message
     init {
