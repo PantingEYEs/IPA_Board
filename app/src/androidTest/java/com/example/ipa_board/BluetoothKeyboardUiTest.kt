@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.text.InputType
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -252,7 +253,10 @@ class BluetoothKeyboardUiTest {
             f.backend.reports.clear()
             assertTrue(button(activity, R.id.bluetooth_keyboard_show_ime).isShown)
             assertFalse(devices(activity).isShown)
-            assertTrue(connection(directEditor(activity)).commitText("a", 1))
+            val info = EditorInfo()
+            val input = requireNotNull(directEditor(activity).onCreateInputConnection(info))
+            assertEquals(InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, info.inputType and InputType.TYPE_MASK_VARIATION)
+            assertTrue(input.commitText("a", 1))
             assertTrue(directEditor(activity).isSending)
         }
         awaitSendFinished(f)

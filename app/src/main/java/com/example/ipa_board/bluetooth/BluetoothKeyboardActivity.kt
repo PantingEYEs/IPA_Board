@@ -491,7 +491,10 @@ class BluetoothKeyboardActivity : Activity() {
         if (!input.inputAllowed || !input.requestFocus()) return
         input.post {
             if (input.inputAllowed && input.hasFocus()) {
-                getSystemService(InputMethodManager::class.java)?.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+                getSystemService(InputMethodManager::class.java)?.let { ime ->
+                    ime.restartInput(input)
+                    ime.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+                }
             }
         }
     }

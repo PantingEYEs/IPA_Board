@@ -164,6 +164,11 @@ class RemoteKeyboardEditText @JvmOverloads constructor(
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         val base = super.onCreateInputConnection(outAttrs) ?: return null
         if (wifiInput) outAttrs.privateImeOptions = null
+        if (directInput && !wifiInput) {
+            // HID needs committed characters. The hidden editor cannot display preedit text.
+            outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            outAttrs.imeOptions = outAttrs.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        }
         if (sendOnEnter) {
             outAttrs.imeOptions = (outAttrs.imeOptions and
                 (EditorInfo.IME_MASK_ACTION or EditorInfo.IME_FLAG_NO_ENTER_ACTION).inv()) or EditorInfo.IME_ACTION_SEND
