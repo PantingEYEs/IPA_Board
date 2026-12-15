@@ -4,6 +4,9 @@
 
 Android `versionName = 0.0.4-dev`、`versionCode = 4`；范围见 [开发计划](docs/0.0.4-development-plan.md)。
 
+- [PR #83](https://github.com/PantingEYEs/IPA_Board/pull/83) 将浏览器配置与蓝牙键盘整合到 **Remote**（合并提交 `358b15b`）。Wi-Fi 共享提供地址复制，优先使用端口 54753，浏览器可在同一私有 Wi-Fi 内直接连接。只有一个目标时默认开启 **Send immediately**，多个目标时从列表选择接收端并按回车发送草稿。修复蓝牙首次连接时即时输入未生效的问题。
+- Wi-Fi 将 Unicode 文本直接送入网页中鼠标选中的字段，退格、删除及光标键与蓝牙共用按键编码。切换字段时丢弃前一字段尚未处理的输入，移除独立的 8 秒发送限制。320 项 JVM 测试、离线构建、Lint、Chrome 回环和 44 项受保护的 API 35 ARM64 模拟器专项通过，应用状态已恢复并删除备份。最终实机 Wi-Fi 复验及系统级 Wi-Fi 输入仍由 [#75](https://github.com/PantingEYEs/IPA_Board/issues/75) 跟进，整体进度见 [#4](https://github.com/PantingEYEs/IPA_Board/issues/4)。
+
 - [PR #81](https://github.com/PantingEYEs/IPA_Board/pull/81) 修复 Mozc 长音输入（合并提交 `d3abf54`）。混合分段开启或关闭时，均可用现有 ASCII 连字符输入 `ko-hi-` 并选词上屏 `コーヒー`。53 项 API 35 ARM64 模拟器专项通过，维护者验收通过，[#66](https://github.com/PantingEYEs/IPA_Board/issues/66) 已关闭。
 
 - [PR #80](https://github.com/PantingEYEs/IPA_Board/pull/80) 新增 **LAN Layout Editor** 原型（合并提交 `d279e5a`）。在 IPA Board 设置中开启临时共享后，电脑或 iPad 可在同一受信任的私有 Wi-Fi 内使用浏览器编辑 Popup item 的坐标、尺寸与对齐，保存到对应键盘页。会话使用配对码和未加密的 HTTP。
