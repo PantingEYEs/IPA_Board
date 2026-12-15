@@ -4,6 +4,9 @@
 
 Android `versionName = 0.0.4-dev`、`versionCode = 4`；范围见 [开发计划](docs/0.0.4-development-plan.md)。
 
+- [PR #80](https://github.com/PantingEYEs/IPA_Board/pull/80) 新增 **LAN Layout Editor** 原型（合并提交 `d279e5a`）。在 IPA Board 设置中开启临时共享后，电脑或 iPad 可在同一受信任的私有 Wi-Fi 内使用浏览器编辑 Popup item 的坐标、尺寸与对齐，保存到对应键盘页。会话使用配对码和未加密的 HTTP。
+- Debug 构建、lint 和 316 项 JVM 测试通过。已用 Chrome 经本机回环验证配对、编辑和保存请求。手机到电脑或 iPad 的实机联网及配置写回仍待验证，Wi-Fi 远程按键传输延后处理，[#75](https://github.com/PantingEYEs/IPA_Board/issues/75) 保持开放。
+
 - [PR #79](https://github.com/PantingEYEs/IPA_Board/pull/79) 新增默认输入法切换诊断（合并提交 `05cb96b`）。开启 **Debug diagnostics** 后记录输入法生命周期、系统选中的输入法类别、IPA Board 启用状态和时间。电脑可通过只读 ADB 采样状态变化，断线重连后继续记录。只读模式无需安装诊断包或占用回归备份锁，详见[诊断说明](docs/diagnostics.md#默认输入法切换调查78)。
 - 314 项 JVM 测试、88 项工具测试和 lint 通过。国行三星实机已验证应用日志和独立采样。当前观察中出现过 IPA Board 进程退出和重启，系统仍选中 IPA Board。三星键盘重新接管的触发条件尚待捕捉，[#78](https://github.com/PantingEYEs/IPA_Board/issues/78) 保持开放。
 
