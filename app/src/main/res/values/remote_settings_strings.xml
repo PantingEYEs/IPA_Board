@@ -1,0 +1,16 @@
+<resources>
+    <string name="remote_title">Remote</string>
+    <string name="remote_settings_title">Configure IPA Board over Wi-Fi</string>
+    <string name="remote_settings_help">Open the address in a computer or tablet browser on the same Wi-Fi, then type the character shown there using your phone\'s keyboard. Share only on a trusted network. This connection uses unencrypted HTTP.</string>
+    <string name="remote_settings_start">Start sharing</string>
+    <string name="remote_settings_stop">Stop sharing</string>
+    <string name="remote_settings_copy_address">Copy address</string>
+    <string name="remote_settings_stopped">Sharing is off.</string>
+    <string name="remote_settings_no_wifi">Connect to private Wi-Fi with an IPv4 address first.</string>
+    <string name="remote_settings_wifi_changed">Wi-Fi changed. Start sharing again to reconnect.</string>
+    <string name="remote_settings_start_error">Could not start sharing.</string>
+    <string name="remote_settings_code">Browser pairing character</string>
+    <string name="remote_settings_confirm">Confirm</string>
+    <string name="remote_settings_wrong_code">Enter the single character currently shown in the browser.</string>
+    <string name="remote_settings_confirmed">%1$s\n\nPairing character confirmed.</string>
+</resources>

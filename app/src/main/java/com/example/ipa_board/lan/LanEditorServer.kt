@@ -4,12 +4,14 @@ import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.IOException
+import java.net.BindException
 import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
-import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
@@ -21,29 +23,35 @@ internal class LanEditorServer(
     address: Inet4Address,
     prefixLength: Int,
     private val assets: Map<String, Response>,
-    private val api: (String, ByteArray) -> Response
+    private val routes: Map<String, (ByteArray) -> Response>,
+    preferredPort: Int = PREFERRED_PORT
 ) : Closeable {
     data class Response(val status: Int, val type: String, val body: ByteArray) {
         companion object {
             fun text(status: Int, message: String) =
                 Response(status, "text/plain; charset=utf-8", message.toByteArray())
+
+            fun json(body: String) = Response(200, "application/json; charset=utf-8", body.toByteArray())
         }
     }
 
-    private val listener = ServerSocket().apply { bind(InetSocketAddress(address, 0), 8) }
+    private data class Pairing(val code: Char, val expiresAt: Long, var confirmed: Boolean = false)
+
+    private val listener = try {
+        bindListener(address, preferredPort)
+    } catch (_: BindException) {
+        bindListener(address, 0)
+    }
     private val host = "${address.hostAddress}:${listener.localPort}"
     val url = "http://$host"
-    val code = buildString {
-        val alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
-        val random = SecureRandom()
-        repeat(13) { append(alphabet[random.nextInt(alphabet.length)]) }
-    }
+    private val random = SecureRandom()
+    private val pairings = mutableMapOf<String, Pairing>()
     private val workers = ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(8))
     private val sockets = java.util.concurrent.ConcurrentHashMap.newKeySet<Socket>()
     private var accepting = true
 
     init {
-        thread(name = "ipa-lan-editor", isDaemon = true) {
+        thread(name = "ipa-remote-settings", isDaemon = true) {
             while (!listener.isClosed) {
                 val client = try { listener.accept() } catch (_: IOException) { break }
                 if (!sameSubnet(address, client.inetAddress as? Inet4Address, prefixLength)) {
@@ -94,10 +102,8 @@ internal class LanEditorServer(
                     (headers["origin"] != null && headers["origin"] != url) ->
                     Response.text(403, "Request rejected.")
                 request[0] == "GET" -> assets[request[1]] ?: Response.text(404, "Not found.")
-                request[0] != "POST" || request[1] !in setOf("/api/pages", "/api/page", "/api/save") ->
+                request[0] != "POST" || (request[1] !in PAIRING_PATHS && request[1] !in routes) ->
                     Response.text(404, "Not found.")
-                !MessageDigest.isEqual(code.toByteArray(), headers["x-ipa-code"].orEmpty().toByteArray()) ->
-                    Response.text(401, "Enter the current pairing code from IPA Board.")
                 headers["content-type"] != "application/json" ->
                     Response.text(400, "Expected JSON.")
                 else -> {
@@ -111,9 +117,7 @@ internal class LanEditorServer(
                         require(count > 0)
                         offset += count
                     }
-                    synchronized(this) {
-                        if (accepting) api(request[1], content) else Response.text(503, "Session ended.")
-                    }
+                    handlePost(request[1], headers["x-ipa-session"].orEmpty(), content)
                 }
             }
         } catch (_: IllegalArgumentException) {
@@ -140,6 +144,50 @@ internal class LanEditorServer(
         }
     }
 
+    @Synchronized
+    private fun handlePost(path: String, session: String, content: ByteArray): Response {
+        if (!accepting) return Response.text(503, "Session ended.")
+        val now = System.nanoTime()
+        removeExpiredPairings(now)
+        return when (path) {
+            PAIRING_PATH -> startPairing(now)
+            SESSION_PATH -> {
+                val pairing = pairings[session] ?: return Response.text(404, "Code expired. Get a new code to pair.")
+                val received = if (pairing.confirmed) "\"${pairing.code}\"" else "null"
+                Response.json("""{"received":$received}""")
+            }
+            else -> if (pairings[session]?.confirmed == true) routes.getValue(path)(content)
+                else Response.text(401, "Confirm the pairing code on your phone first.")
+        }
+    }
+
+    private fun startPairing(now: Long): Response {
+        val pending = pairings.values.filterNot { it.confirmed }.map { it.code }.toSet()
+        val available = PAIRING_ALPHABET.filterNot { it in pending }
+        if (available.isEmpty() || pairings.size >= MAX_SESSIONS) {
+            return Response.text(503, "Too many browser sessions. Wait or restart sharing on your phone.")
+        }
+        val code = available[random.nextInt(available.length)]
+        val id = UUID.randomUUID().toString()
+        pairings[id] = Pairing(code, now + TimeUnit.MINUTES.toNanos(2))
+        return Response.json("""{"session":"$id","code":"$code"}""")
+    }
+
+    /** Only the phone's Remote screen can confirm a character. */
+    @Synchronized
+    fun confirmPairing(input: String): Boolean {
+        if (!accepting) return false
+        val code = input.trim().uppercase(Locale.ROOT).singleOrNull() ?: return false
+        removeExpiredPairings(System.nanoTime())
+        val pairing = pairings.values.firstOrNull { !it.confirmed && it.code == code } ?: return false
+        pairing.confirmed = true
+        return true
+    }
+
+    private fun removeExpiredPairings(now: Long) {
+        pairings.values.removeAll { !it.confirmed && now - it.expiresAt >= 0 }
+    }
+
     private fun readLine(input: BufferedInputStream, deadline: Long): String {
         val result = ByteArrayOutputStream()
         repeat(8192) {
@@ -156,13 +204,33 @@ internal class LanEditorServer(
     }
 
     override fun close() {
-        synchronized(this) { accepting = false }
+        synchronized(this) {
+            accepting = false
+            pairings.clear()
+        }
         listener.close()
         workers.shutdownNow()
         sockets.forEach { runCatching { it.close() } }
     }
 
     companion object {
+        private const val PREFERRED_PORT = 54753
+        private const val PAIRING_PATH = "/api/pairing"
+        private const val SESSION_PATH = "/api/session"
+        private val PAIRING_PATHS = setOf(PAIRING_PATH, SESSION_PATH)
+        private const val PAIRING_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+        private const val MAX_SESSIONS = 64
+
+        private fun bindListener(address: Inet4Address, port: Int): ServerSocket = ServerSocket().apply {
+            try {
+                reuseAddress = true
+                bind(InetSocketAddress(address, port), 8)
+            } catch (failure: Exception) {
+                runCatching { close() }
+                throw failure
+            }
+        }
+
         internal fun sameSubnet(local: Inet4Address, peer: Inet4Address?, prefix: Int): Boolean {
             if (peer == null || prefix !in 1..32) return false
             val fullBytes = prefix / 8

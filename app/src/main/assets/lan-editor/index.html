@@ -3,27 +3,26 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>IPA Board · LAN Layout Editor</title>
+  <title>IPA Board · Remote Settings</title>
   <link rel="stylesheet" href="/editor.css">
   <script src="/editor.js" defer></script>
 </head>
 <body>
-  <header><span>IPA Board</span><h1>LAN Layout Editor</h1><span id="connection">Pairing required</span></header>
+  <header><span>IPA Board</span><h1>Remote Settings</h1><span id="connection">Pairing required</span></header>
   <main>
     <p id="message" role="status" aria-live="polite"></p>
-    <form id="pair" class="card">
-      <label for="code">Pairing code</label>
-      <div class="line">
-        <input id="code" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required>
-        <button class="primary">Connect</button>
-      </div>
-      <p>Enter the code displayed on your phone. Keep IPA Board’s sharing screen open.</p>
-    </form>
+    <section id="pair" class="card" aria-labelledby="pair-title">
+      <h2 id="pair-title">Pair with IPA Board</h2>
+      <p>Type this character on your phone’s Remote screen, then tap Confirm.</p>
+      <output id="code" aria-label="Pairing character">…</output>
+      <button id="retry-pair" class="primary" type="button" hidden>Get a new code</button>
+    </section>
     <div id="editor" hidden>
-      <section class="card" aria-labelledby="keyboard-title">
+      <section class="card" aria-labelledby="popup-title">
+        <h2 id="popup-title" class="top">Popup Multifunctional Actions</h2>
         <div class="line top">
-          <h2 id="keyboard-title">Keyboard page</h2>
-          <select id="pages" aria-labelledby="keyboard-title"></select>
+          <label for="pages">Keyboard page</label>
+          <select id="pages"></select>
           <button id="reload" type="button">Reload</button>
         </div>
         <div id="keys"></div>
@@ -32,7 +31,7 @@
       <div id="popup-editor" class="workspace" hidden>
         <section class="card preview">
           <div class="line top">
-            <h2>Popup preview</h2>
+            <h3>Popup preview</h3>
             <span id="key-label"></span>
             <label class="snap"><input id="snap" type="checkbox" checked> Snap drag to 1 dp</label>
           </div>
@@ -41,7 +40,7 @@
         </section>
         <section class="card inspector">
           <div class="line top">
-            <h2>Items</h2>
+            <h3>Items</h3>
             <span id="item-count"></span>
           </div>
           <div class="table-wrap"><table>

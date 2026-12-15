@@ -266,7 +266,7 @@
         </LinearLayout>
 
         <LinearLayout
-            android:id="@+id/btn_entry_lan_editor"
+            android:id="@+id/btn_entry_remote"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:minHeight="72dp"
@@ -282,7 +282,7 @@
             android:foreground="?android:attr/selectableItemBackground"
             android:layout_marginBottom="8dp">
             <TextView
-                android:id="@+id/icon_entry_lan_editor"
+                android:id="@+id/icon_entry_remote"
                 android:layout_width="48dp"
                 android:layout_height="48dp"
                 android:layout_marginEnd="20dp"
@@ -296,43 +296,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="@string/lan_editor_title"
-                android:textColor="#FFFFFF"
-                android:textSize="18sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-        <LinearLayout
-            android:id="@+id/btn_entry_bluetooth"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:minHeight="72dp"
-            android:orientation="horizontal"
-            android:gravity="center_vertical"
-            android:background="#000000"
-            android:paddingStart="20dp"
-            android:paddingEnd="20dp"
-            android:paddingTop="12dp"
-            android:paddingBottom="12dp"
-            android:clickable="true"
-            android:focusable="true"
-            android:foreground="?android:attr/selectableItemBackground"
-            android:layout_marginBottom="8dp">
-            <TextView
-                android:id="@+id/icon_entry_bluetooth"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:layout_marginEnd="20dp"
-                android:background="@drawable/settings_entry_icon"
-                android:gravity="center"
-                android:includeFontPadding="false"
-                android:textColor="#FFFFFF"
-                android:textSize="26sp"
-                android:importantForAccessibility="no" />
-            <TextView
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="@string/bluetooth_keyboard_title"
+                android:text="@string/remote_title"
                 android:textColor="#FFFFFF"
                 android:textSize="18sp"
                 android:textStyle="bold" />

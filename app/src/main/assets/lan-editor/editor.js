@@ -3,7 +3,7 @@
 const ui = Object.fromEntries(Array.from(document.querySelectorAll("[id]"), node => [node.id, node]));
 const canvas = ui.canvas;
 const drawing = canvas.getContext("2d");
-let code = "";
+let session = "";
 let page = null;
 let pageId = "";
 let key = null;
@@ -24,7 +24,7 @@ async function api(path, data = {}) {
   try {
     const response = await fetch("/api/" + path, {
       method: "POST",
-      headers: {"Content-Type": "application/json", "X-IPA-Code": code},
+      headers: {"Content-Type": "application/json", "X-IPA-Session": session},
       body: JSON.stringify(data),
       cache: "no-store",
       signal: controller.signal
@@ -51,7 +51,7 @@ function leaveDraft() {
 
 function controls() {
   ui.pages.disabled = busy;
-  ui.reload.disabled = busy || !pageId;
+  ui.reload.disabled = busy;
   ui.save.disabled = busy || !dirty();
   ui.discard.disabled = busy || !dirty();
   for (const button of [ui["align-x"], ui["align-y"], ui["equal-size"]]) {
@@ -268,7 +268,7 @@ async function openPage(id, restoreKey = false) {
   busy = true;
   controls();
   try {
-    const data = await api("page", {id});
+    const data = await api("popup/page", {id});
     pageId = id;
     page = data;
     ui.pages.value = id;
@@ -284,40 +284,68 @@ async function openPage(id, restoreKey = false) {
   }
 }
 
-ui.pair.onsubmit = async event => {
-  event.preventDefault();
-  const button = ui.pair.querySelector("button");
-  button.disabled = true;
-  code = ui.code.value.trim().toLowerCase();
+async function pairBrowser() {
+  ui["retry-pair"].hidden = true;
+  ui.code.textContent = "…";
+  message("");
   try {
-    const {pages} = await api("pages");
-    ui.code.value = "";
+    const pairing = await api("pairing");
+    session = pairing.session;
+    ui.code.textContent = pairing.code;
+    let status;
+    do {
+      await new Promise(resolve => setTimeout(resolve, 650));
+      status = await api("session");
+    } while (status.received === null);
     ui.pair.hidden = true;
     ui.editor.hidden = false;
-    ui.connection.textContent = "Connected";
-    ui.pages.replaceChildren(...pages.map(entry => new Option(entry.name, entry.id)));
-    if (pages.length) await openPage(pages[0].id);
-    else message("No keyboard pages are available.");
+    ui.connection.textContent = `Connected · Received ${status.received}`;
+    await loadPopupPages();
   } catch (error) {
-    code = "";
+    session = "";
+    ui.code.textContent = "…";
+    message(error.message, true);
+    ui["retry-pair"].hidden = false;
+  }
+}
+
+ui["retry-pair"].onclick = pairBrowser;
+
+async function loadPopupPages() {
+  if (busy) return;
+  let firstPageId;
+  busy = true;
+  controls();
+  try {
+    const {pages} = await api("popup/pages");
+    ui.pages.replaceChildren(...pages.map(entry => new Option(entry.name, entry.id)));
+    firstPageId = pages[0]?.id;
+    if (!firstPageId) message("No keyboard pages are available.");
+  } catch (error) {
     message(error.message, true);
   } finally {
-    button.disabled = false;
+    busy = false;
+    controls();
   }
-};
+  if (firstPageId) await openPage(firstPageId);
+}
 
 ui.pages.onchange = () => {
   if (leaveDraft()) openPage(ui.pages.value);
   else ui.pages.value = pageId;
 };
-ui.reload.onclick = () => { if (leaveDraft()) openPage(pageId, true); };
+ui.reload.onclick = () => {
+  if (!leaveDraft()) return;
+  if (pageId) openPage(pageId, true);
+  else loadPopupPages();
+};
 ui.discard.onclick = () => { if (leaveDraft()) { loadKey(key); message("Changes discarded."); } };
 ui.save.onclick = async () => {
   if (busy || drag || !dirty()) return;
   busy = true;
   controls();
   try {
-    page = await api("save", {
+    page = await api("popup/save", {
       id: pageId, revision: page.revision, row: key.row, key: key.column,
       items: draft.map(({x, y, radius}) => ({x, y, radius}))
     });
@@ -333,3 +361,4 @@ ui.save.onclick = async () => {
 window.addEventListener("beforeunload", event => {
   if (dirty()) { event.preventDefault(); event.returnValue = ""; }
 });
+pairBrowser();

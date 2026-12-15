@@ -102,6 +102,34 @@ class BluetoothKeyboardUiTest {
         }
     }
 
+    @Test fun settingsEntryOpensOneScreenForBrowserSharingAndBluetooth() {
+        val monitor = instrumentation.addMonitor(BluetoothKeyboardActivity::class.java.name, null, false)
+        try {
+            ActivityScenario.launch(SettingsActivity::class.java).use { settings ->
+                settings.onActivity { assertTrue(it.findViewById<View>(R.id.btn_entry_remote).performClick()) }
+                val screen = instrumentation.waitForMonitorWithTimeout(monitor, 5000)
+                assertTrue(screen is BluetoothKeyboardActivity)
+                instrumentation.runOnMainSync {
+                    try {
+                        assertEquals(screen.getString(R.string.bluetooth_keyboard_start),
+                            button(screen, R.id.bluetooth_keyboard_start).text.toString())
+                        val toggle = button(screen, R.id.remote_settings_toggle)
+                        assertTrue(toggle.isEnabled)
+                        assertEquals(screen.getString(R.string.remote_settings_start), toggle.text.toString())
+                        val sharing = screen.findViewById<TextView>(R.id.remote_settings_connection)
+                        assertEquals(screen.getString(R.string.remote_settings_stopped), sharing.text.toString())
+                        assertEquals(View.GONE, button(screen, R.id.remote_settings_copy_address).visibility)
+                        assertEquals(View.GONE, screen.findViewById<View>(R.id.remote_settings_pairing).visibility)
+                    } finally {
+                        screen.finish()
+                    }
+                }
+            }
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
+    }
+
     @Test fun acceptedCommandsDoNotEnableInputUntilTheConnectedCallback() = withFixture { f ->
         f.onUi { activity, editor ->
             assertStatus(activity, R.string.bluetooth_keyboard_idle)

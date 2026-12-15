@@ -17,7 +17,7 @@
             android:contentDescription="@string/bluetooth_keyboard_back" />
         <TextView
             android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-            android:text="@string/bluetooth_keyboard_title"
+            android:text="@string/remote_title"
             android:textSize="@dimen/management_title_size" android:textStyle="bold"
             android:textColor="@color/management_text" />
     </LinearLayout>
@@ -31,7 +31,52 @@
             android:orientation="vertical" android:paddingHorizontal="16dp" android:paddingBottom="24dp">
             <TextView
                 android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:text="@string/bluetooth_keyboard_connection"
+                android:text="@string/remote_settings_title" android:accessibilityHeading="true"
+                android:textColor="@color/management_text" android:textSize="@dimen/management_section_size" />
+            <TextView
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/remote_settings_help"
+                android:textColor="@color/management_text_secondary" android:textSize="@dimen/management_caption_size" />
+            <LinearLayout
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="horizontal" android:gravity="center_vertical">
+                <TextView
+                    android:id="@+id/remote_settings_connection"
+                    android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                    android:paddingVertical="8dp" android:accessibilityLiveRegion="polite"
+                    android:textIsSelectable="true" android:text="@string/remote_settings_stopped"
+                    android:textColor="@color/management_text" android:textSize="@dimen/management_body_size" />
+                <Button
+                    android:id="@+id/remote_settings_copy_address" style="@style/ManagementButton"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content" android:minHeight="48dp"
+                    android:layout_marginStart="8dp" android:text="@string/remote_settings_copy_address"
+                    android:visibility="gone" />
+            </LinearLayout>
+            <LinearLayout
+                android:id="@+id/remote_settings_pairing"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="horizontal" android:gravity="center_vertical" android:visibility="gone">
+                <EditText
+                    android:id="@+id/remote_settings_code"
+                    android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                    android:minHeight="48dp" android:layout_marginEnd="8dp"
+                    android:hint="@string/remote_settings_code" android:textColor="@color/management_text"
+                    android:textColorHint="@color/management_text_secondary"
+                    android:inputType="textVisiblePassword" android:imeOptions="actionDone|flagNoPersonalizedLearning"
+                    android:importantForAutofill="no" android:saveEnabled="false" android:singleLine="true" />
+                <Button
+                    android:id="@+id/remote_settings_confirm" style="@style/ManagementButton"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content" android:minHeight="48dp"
+                    android:text="@string/remote_settings_confirm" />
+            </LinearLayout>
+            <Button
+                android:id="@+id/remote_settings_toggle" style="@style/ManagementButton"
+                android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp"
+                android:text="@string/remote_settings_start" />
+            <TextView
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:paddingTop="16dp" android:accessibilityHeading="true"
+                android:text="@string/bluetooth_keyboard_title"
                 android:textColor="@color/management_text" android:textSize="@dimen/management_section_size" />
             <TextView
                 android:id="@+id/bluetooth_keyboard_status"

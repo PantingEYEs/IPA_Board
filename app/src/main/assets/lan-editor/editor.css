@@ -7,17 +7,16 @@ header > span:first-child { color: #97c5b0; font-weight: 700; }
 header > span:last-child { margin-left: auto; font-size: .9rem; }
 h1 { font-size: 1.25rem; margin: 0; }
 main { max-width: 1580px; margin: auto; padding: 12px clamp(20px,4vw,64px) 40px; }
-h2 { margin: 0; font-size: 1.08rem; }
+h2, h3 { margin: 0; font-size: 1.08rem; }
 p { margin: 10px 0 0; color: #475853; }
 #message { margin: 0 0 8px; min-height: 1.5em; color: #3b524a; }
 #message[data-error="true"] { color: #9b301e; }
 .card { padding: 18px; border: 1px solid #cbd9d1; border-radius: 12px; background: #fff; }
 #pair { max-width: 480px; margin: 8vh auto; }
-#pair label { display: block; margin-bottom: 8px; font-weight: 700; }
-#code { flex: 1; min-width: 0; }
+#code { display: block; margin: 12px 0; font: 700 3rem/1.2 ui-monospace, monospace; }
 .line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .top { margin-bottom: 12px; }
-.top > h2 { margin-right: auto; }
+.top > h3 { margin-right: auto; }
 button, select, input { font: inherit; }
 button, select, input:not([type=checkbox]) { border: 1px solid #a9bdb3; border-radius: 6px; padding: 6px 10px; background: #fff; color: inherit; }
 button { cursor: pointer; }

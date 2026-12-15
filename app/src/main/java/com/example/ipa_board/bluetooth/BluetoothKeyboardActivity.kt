@@ -27,6 +27,7 @@ import androidx.appcompat.widget.SwitchCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.example.ipa_board.R
+import com.example.ipa_board.lan.RemoteSettingsSharing
 import com.example.ipa_board.bluetooth.BluetoothKeyboardSession.Phase
 import com.example.ipa_board.bluetooth.BluetoothKeyboardSession.State
 import com.example.ipa_board.bluetooth.HidKeyboardBackend.Failure
@@ -36,6 +37,7 @@ import java.util.UUID
 /** A local composition field using the user's current IME, with explicit remote transmission. */
 class BluetoothKeyboardActivity : Activity() {
     private lateinit var session: BluetoothKeyboardSession
+    private lateinit var remoteSettings: RemoteSettingsSharing
     private lateinit var editor: RemoteKeyboardEditText
     private lateinit var status: TextView
     private lateinit var feedback: TextView
@@ -81,6 +83,7 @@ class BluetoothKeyboardActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_bluetooth_keyboard)
+        remoteSettings = RemoteSettingsSharing(this)
         session = BluetoothKeyboardRuntime.session(applicationContext)
         editor = findViewById(R.id.bluetooth_keyboard_editor)
         status = findViewById(R.id.bluetooth_keyboard_status)
@@ -220,6 +223,7 @@ class BluetoothKeyboardActivity : Activity() {
     }
 
     override fun onStop() {
+        remoteSettings.stopSharing()
         if (BluetoothKeyboardRuntime.observer === observer) BluetoothKeyboardRuntime.observer = null
         super.onStop()
     }
