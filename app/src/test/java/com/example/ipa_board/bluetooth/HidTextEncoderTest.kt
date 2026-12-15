@@ -26,7 +26,18 @@ class HidTextEncoderTest {
         }
         val ascii = (0x20..0x7e).map(Int::toChar).joinToString("")
         assertEquals(ascii.toSet(), expected.keys)
-        assertEquals(ascii.map { expected.getValue(it) }, HidTextEncoder.strokes(ascii))
+        val strokes = requireNotNull(HidTextEncoder.strokes(ascii))
+        assertEquals(ascii.map { expected.getValue(it) }, strokes)
+        assertEquals(ascii.map(Char::toString), strokes.map(HidTextEncoder::browserKey))
+    }
+
+    @Test fun browserUsesEitherShiftKeyAndPreservesTheMeaningOfControlUsages() {
+        assertEquals("A", HidTextEncoder.browserKey(Stroke(0x04, HidKeyboardReport.RIGHT_SHIFT)))
+        assertEquals("?", HidTextEncoder.browserKey(Stroke(0x38, HidKeyboardReport.RIGHT_SHIFT)))
+        assertEquals("ArrowLeft", HidTextEncoder.browserKey(Stroke(0x50, shift)))
+        assertEquals("Backspace", HidTextEncoder.browserKey(Stroke(0x2a, HidKeyboardReport.LEFT_CTRL)))
+        assertEquals("Delete", HidTextEncoder.browserKey(Stroke(0x4c)))
+        assertNull(HidTextEncoder.browserKey(Stroke(0)))
     }
 
     @Test fun capsLockInvertsShiftForLettersWithoutChangingTheirPhysicalKeys() {

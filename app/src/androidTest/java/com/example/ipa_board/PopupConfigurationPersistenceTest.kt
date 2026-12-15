@@ -25,7 +25,7 @@ class PopupConfigurationPersistenceTest {
         val file = LayoutFileManager.createLayout(context, "web-popup-${java.util.UUID.randomUUID()}", layout)
         try {
             val editor = PopupWebEditor(context)
-            fun request(path: String, body: JSONObject) = editor.request("/api/$path", body.toString().toByteArray())
+            fun request(path: String, body: JSONObject) = editor.routes.getValue("/api/popup/$path")(body.toString().toByteArray())
             val id = JSONObject().put("id", file)
             val data = JSONObject(request("page", id).body.decodeToString())
             val revision = data.getString("revision")

@@ -28,6 +28,26 @@ object HidTextEncoder {
         key(0x38, '/', '?')
     }
 
+    private val symbolKeys = symbols.entries.associate { (character, stroke) -> stroke to character.toString() }
+    private val controlKeys = mapOf(
+        0x28 to "Enter", 0x29 to "Escape", 0x2a to "Backspace", 0x2b to "Tab",
+        0x39 to "CapsLock", 0x49 to "Insert", 0x4a to "Home", 0x4b to "PageUp",
+        0x4c to "Delete", 0x4d to "End", 0x4e to "PageDown", 0x4f to "ArrowRight",
+        0x50 to "ArrowLeft", 0x51 to "ArrowDown", 0x52 to "ArrowUp"
+    )
+
+    /** Decode the same US-layout strokes for a browser receiver. */
+    internal fun browserKey(stroke: Stroke): String? {
+        val shift = stroke.modifiers and (HidKeyboardReport.LEFT_SHIFT or HidKeyboardReport.RIGHT_SHIFT) != 0
+        val usage = stroke.usage
+        return when (usage) {
+            in 0x04..0x1d -> ((if (shift) 'A' else 'a') + (usage - 0x04)).toString()
+            in 0x3a..0x45 -> "F${usage - 0x3a + 1}"
+            0x2c -> " "
+            else -> controlKeys[usage] ?: symbolKeys[Stroke(usage, if (shift) HidKeyboardReport.LEFT_SHIFT else 0)]
+        }
+    }
+
     /** Returns the complete sequence, or null if any character cannot be represented exactly. */
     fun strokes(text: String, capsLock: Boolean = false): List<Stroke>? {
         val result = ArrayList<Stroke>(text.length)

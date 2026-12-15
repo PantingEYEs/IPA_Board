@@ -44,6 +44,10 @@ class RemoteKeyboardEditText @JvmOverloads constructor(
             if (!value) cancelSending()
             renewConnection()
         }
+    internal var directInput = false
+    internal var allowDirectComposition = false
+    internal var sendOnEnter = false
+    private val sendsImmediately get() = mode == Mode.IMMEDIATE
     val isSending: Boolean get() = pendingSend != null
 
     private var suspended = false
@@ -119,7 +123,7 @@ class RemoteKeyboardEditText @JvmOverloads constructor(
     private fun completeSend(request: PendingSend, accepted: Boolean) {
         if (pendingSend !== request) return
         pendingSend = null
-        if (accepted && textRevision == request.revision && text.toString() == request.text) {
+        if ((accepted || directInput) && textRevision == request.revision && text.toString() == request.text) {
             text?.clear()
             explicitRetryRequired = false
         }
@@ -154,6 +158,18 @@ class RemoteKeyboardEditText @JvmOverloads constructor(
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         val base = super.onCreateInputConnection(outAttrs) ?: return null
+        if (directInput) {
+            if (!allowDirectComposition) {
+                // Keep HID in direct-entry mode. Wi-Fi can forward committed Unicode candidates.
+                outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            }
+            outAttrs.imeOptions = outAttrs.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        }
+        if (sendOnEnter) {
+            outAttrs.imeOptions = (outAttrs.imeOptions and
+                (EditorInfo.IME_MASK_ACTION or EditorInfo.IME_FLAG_NO_ENTER_ACTION).inv()) or EditorInfo.IME_ACTION_SEND
+            outAttrs.privateImeOptions = listOfNotNull(outAttrs.privateImeOptions, SEND_ON_ENTER_OPTION).joinToString(",")
+        }
         retireConnection()
         return DraftConnection(base, connectionEpoch).also { connection = it }
     }
@@ -184,12 +200,17 @@ class RemoteKeyboardEditText @JvmOverloads constructor(
         keyEvent(event) { super.onKeyUp(keyCode, event) }
 
     override fun onKeyMultiple(keyCode: Int, repeatCount: Int, event: KeyEvent): Boolean =
-        if (canEdit() && (mode == Mode.MANUAL || !text.isNullOrEmpty()))
+        if (canEdit() && (!sendsImmediately || !text.isNullOrEmpty()))
             super.onKeyMultiple(keyCode, repeatCount, event) else false
 
     private fun keyEvent(event: KeyEvent, local: () -> Boolean): Boolean {
         if (!canEdit()) return false
-        if (mode == Mode.MANUAL || !text.isNullOrEmpty()) return local()
+        if (sendOnEnter && event.hasNoModifiers() &&
+            (event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) sendDraft()
+            return true
+        }
+        if (!sendsImmediately || !text.isNullOrEmpty()) return local()
         if (KeyEvent.isModifierKey(event.keyCode)) return true
         val usage = keyUsage(event.keyCode) ?: return false
         return when (event.action) {
@@ -217,7 +238,7 @@ class RemoteKeyboardEditText @JvmOverloads constructor(
             return true // The local edit succeeded even if transmitting later fails.
         }
         private fun flushConfirmed() {
-            if (confirmed && batchDepth == 0 && mode == Mode.IMMEDIATE &&
+            if (confirmed && batchDepth == 0 && sendsImmediately &&
                 !explicitRetryRequired && (text?.let(BaseInputConnection::getComposingSpanStart) ?: -1) < 0) {
                 confirmed = false
                 sendDraft()
@@ -256,10 +277,17 @@ class RemoteKeyboardEditText @JvmOverloads constructor(
         override fun setSelection(start: Int, end: Int): Boolean =
             edit { range(start, end) && super.setSelection(start, end) }
         override fun commitText(value: CharSequence?, cursor: Int): Boolean =
-            confirm { super.commitText(value, cursor) }
+            commit(value) { super.commitText(value, cursor) }
         @RequiresApi(33)
         override fun commitText(value: CharSequence, cursor: Int, attributes: TextAttribute?): Boolean =
-            confirm { super.commitText(value, cursor, attributes) }
+            commit(value) { super.commitText(value, cursor, attributes) }
+        private fun commit(value: CharSequence?, action: () -> Boolean): Boolean {
+            if (!sendOnEnter || value?.contentEquals("\n") != true) return confirm(action)
+            return edit {
+                sendDraft()
+                true
+            }
+        }
         override fun finishComposingText(): Boolean = confirm { super.finishComposingText() }
         @RequiresApi(34)
         override fun replaceText(start: Int, end: Int, value: CharSequence, cursor: Int, attributes: TextAttribute?): Boolean =
@@ -275,7 +303,7 @@ class RemoteKeyboardEditText @JvmOverloads constructor(
         private fun deletion(before: Int, after: Int, local: () -> Boolean): Boolean = edit {
             when {
                 before < 0 || after < 0 -> false
-                mode == Mode.MANUAL || !text.isNullOrEmpty() -> local()
+                !sendsImmediately || !text.isNullOrEmpty() -> local()
                 before == 0 && after == 0 -> true
                 before == 1 && after == 0 -> sendKey(0x2A, 0)
                 before == 0 && after == 1 -> sendKey(0x4C, 0)
@@ -286,7 +314,10 @@ class RemoteKeyboardEditText @JvmOverloads constructor(
             event != null && this@RemoteKeyboardEditText.dispatchKeyEvent(event)
         }
         override fun performEditorAction(action: Int): Boolean = edit {
-            if (action == EditorInfo.IME_ACTION_SEND) sendDraft() else super.performEditorAction(action)
+            if (action == EditorInfo.IME_ACTION_SEND && sendOnEnter) {
+                sendDraft()
+                true
+            } else super.performEditorAction(action)
         }
         override fun performContextMenuAction(id: Int): Boolean = edit { super.performContextMenuAction(id) }
         override fun clearMetaKeyStates(states: Int): Boolean = edit { super.clearMetaKeyStates(states) }
@@ -360,5 +391,9 @@ class RemoteKeyboardEditText @JvmOverloads constructor(
         KeyEvent.KEYCODE_DPAD_DOWN -> 0x51
         KeyEvent.KEYCODE_DPAD_UP -> 0x52
         else -> null
+    }
+
+    companion object {
+        internal const val SEND_ON_ENTER_OPTION = "com.example.ipa_board.remote_send_on_enter"
     }
 }

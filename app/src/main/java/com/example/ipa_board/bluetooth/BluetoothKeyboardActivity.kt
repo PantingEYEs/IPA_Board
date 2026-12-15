@@ -3,11 +3,11 @@ package com.example.ipa_board.bluetooth
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.AlertDialog
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -15,18 +15,23 @@ import android.os.Handler
 import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
+import android.util.TypedValue
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.PopupMenu
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.example.ipa_board.R
+import com.example.ipa_board.lan.RemoteSettingsSharing
 import com.example.ipa_board.bluetooth.BluetoothKeyboardSession.Phase
 import com.example.ipa_board.bluetooth.BluetoothKeyboardSession.State
 import com.example.ipa_board.bluetooth.HidKeyboardBackend.Failure
@@ -36,11 +41,14 @@ import java.util.UUID
 /** A local composition field using the user's current IME, with explicit remote transmission. */
 class BluetoothKeyboardActivity : Activity() {
     private lateinit var session: BluetoothKeyboardSession
+    private lateinit var remoteSettings: RemoteSettingsSharing
     private lateinit var editor: RemoteKeyboardEditText
+    private lateinit var directEditor: RemoteKeyboardEditText
+    private lateinit var draftControls: View
+    private lateinit var inputDeviceList: RadioGroup
     private lateinit var status: TextView
     private lateinit var feedback: TextView
     private lateinit var locks: TextView
-    private lateinit var modeHelp: TextView
     private lateinit var immediate: SwitchCompat
     private lateinit var hostPicker: Spinner
     private lateinit var startButton: Button
@@ -48,13 +56,15 @@ class BluetoothKeyboardActivity : Activity() {
     private lateinit var connectButton: Button
     private lateinit var refreshButton: Button
     private lateinit var discoverButton: Button
-    private lateinit var sendButton: Button
-    private lateinit var clearButton: Button
     private lateinit var controlButton: Button
     private lateinit var showImeButton: Button
-    private lateinit var chooseImeButton: Button
     private lateinit var modifiers: List<Pair<CheckBox, Int>>
     private var hosts = emptyList<Host>()
+    private var inputDevices = emptyList<InputDevice>()
+    private var selectedInputId: String? = null
+    private var inputTarget: InputDevice? = null
+    private var directTarget: InputDevice? = null
+    private var singleDeviceImmediate = true
     private var resumed = false
     private var updatingMode = false
     private var lastPhase: Phase? = null
@@ -65,6 +75,7 @@ class BluetoothKeyboardActivity : Activity() {
     private var pendingSend: SendJob? = null
     private val observer: (State) -> Unit = { render(it) }
     private enum class PendingAction { START, DISCOVERABLE }
+    private data class InputDevice(val id: String, val label: String, val wifi: Boolean)
 
     private class SendJob(
         val generation: Long,
@@ -81,12 +92,15 @@ class BluetoothKeyboardActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_bluetooth_keyboard)
+        remoteSettings = RemoteSettingsSharing(this, ::updateControls)
         session = BluetoothKeyboardRuntime.session(applicationContext)
         editor = findViewById(R.id.bluetooth_keyboard_editor)
+        directEditor = findViewById(R.id.remote_direct_editor)
+        draftControls = findViewById(R.id.remote_draft_controls)
+        inputDeviceList = findViewById(R.id.remote_input_devices)
         status = findViewById(R.id.bluetooth_keyboard_status)
         feedback = findViewById(R.id.bluetooth_keyboard_feedback)
         locks = findViewById(R.id.bluetooth_keyboard_leds)
-        modeHelp = findViewById(R.id.bluetooth_keyboard_mode_help)
         immediate = findViewById(R.id.bluetooth_keyboard_immediate)
         hostPicker = findViewById(R.id.bluetooth_keyboard_hosts)
         startButton = findViewById(R.id.bluetooth_keyboard_start)
@@ -94,11 +108,8 @@ class BluetoothKeyboardActivity : Activity() {
         connectButton = findViewById(R.id.bluetooth_keyboard_connect)
         refreshButton = findViewById(R.id.bluetooth_keyboard_refresh)
         discoverButton = findViewById(R.id.bluetooth_keyboard_discoverable)
-        sendButton = findViewById(R.id.bluetooth_keyboard_send)
-        clearButton = findViewById(R.id.bluetooth_keyboard_clear)
         controlButton = findViewById(R.id.bluetooth_keyboard_control_keys)
         showImeButton = findViewById(R.id.bluetooth_keyboard_show_ime)
-        chooseImeButton = findViewById(R.id.bluetooth_keyboard_choose_ime)
         modifiers = listOf(
             findViewById<CheckBox>(R.id.bluetooth_keyboard_ctrl) to HidKeyboardReport.LEFT_CTRL,
             findViewById<CheckBox>(R.id.bluetooth_keyboard_alt) to HidKeyboardReport.LEFT_ALT,
@@ -108,13 +119,20 @@ class BluetoothKeyboardActivity : Activity() {
         markerToken = savedInstanceState?.getString(STATE_MARKER) ?: UUID.randomUUID().toString()
         editor.privateImeOptions = "$REMOTE_IME_MARKER$markerToken"
         editor.tag = TEST_TAG_EDITOR
-        editor.mode = if (savedInstanceState?.getBoolean(STATE_IMMEDIATE) == true) {
-            RemoteKeyboardEditText.Mode.IMMEDIATE
-        } else RemoteKeyboardEditText.Mode.MANUAL
-        immediate.isChecked = editor.mode == RemoteKeyboardEditText.Mode.IMMEDIATE
-        editor.transmitText = ::transmitText
+        singleDeviceImmediate = savedInstanceState?.getBoolean(STATE_IMMEDIATE, true) ?: true
+        editor.sendOnEnter = true
+        editor.transmitText = { text, complete -> transmitText(inputTarget, text, complete) }
         editor.transmitKey = ::transmitControl
         editor.onSendingChanged = { updateControls() }
+        directEditor.apply {
+            mode = RemoteKeyboardEditText.Mode.IMMEDIATE
+            directInput = true
+            showSoftInputOnFocus = false
+            privateImeOptions = editor.privateImeOptions
+            transmitText = { text, complete -> transmitText(directTarget, text, complete) }
+            transmitKey = ::transmitControl
+            onSendingChanged = { updateControls() }
+        }
         editor.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(text: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -122,15 +140,13 @@ class BluetoothKeyboardActivity : Activity() {
         })
         immediate.setOnCheckedChangeListener { _, checked ->
             if (updatingMode) return@setOnCheckedChangeListener
-            if (!editor.text.isNullOrEmpty() || editor.isSending) {
-                updatingMode = true
-                immediate.isChecked = editor.mode == RemoteKeyboardEditText.Mode.IMMEDIATE
-                updatingMode = false
+            if (inputDevices.size != 1) return@setOnCheckedChangeListener
+            if (checked && (!editor.text.isNullOrEmpty() || editor.isSending)) {
                 showMessage(R.string.bluetooth_keyboard_switch_empty)
             } else {
-                editor.mode = if (checked) RemoteKeyboardEditText.Mode.IMMEDIATE else RemoteKeyboardEditText.Mode.MANUAL
-                updateModeHelp()
+                singleDeviceImmediate = checked
             }
+            updateControls()
         }
         findViewById<View>(R.id.bluetooth_keyboard_back).setOnClickListener { finish() }
         startButton.setOnClickListener { requestStart() }
@@ -149,31 +165,8 @@ class BluetoothKeyboardActivity : Activity() {
         }
         refreshButton.setOnClickListener { refreshHosts() }
         discoverButton.setOnClickListener { requestDiscoverable() }
-        sendButton.setOnClickListener { editor.sendDraft() }
-        clearButton.setOnClickListener {
-            if (!editor.text.isNullOrEmpty() && !editor.isSending) {
-                AlertDialog.Builder(this)
-                    .setTitle(R.string.bluetooth_keyboard_clear_title)
-                    .setMessage(R.string.bluetooth_keyboard_clear_message)
-                    .setNegativeButton(R.string.bluetooth_keyboard_cancel, null)
-                    .setPositiveButton(R.string.bluetooth_keyboard_clear) { _, _ ->
-                        if (!editor.isSending && pendingSend == null) editor.clearDraft()
-                    }
-                    .show()
-            }
-        }
         controlButton.setOnClickListener { showControlMenu() }
-        showImeButton.setOnClickListener {
-            editor.requestFocus()
-            editor.post {
-                if (ownsInput() && !editor.isSending) {
-                    getSystemService(InputMethodManager::class.java)?.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT)
-                }
-            }
-        }
-        chooseImeButton.setOnClickListener {
-            getSystemService(InputMethodManager::class.java)?.showInputMethodPicker()
-        }
+        showImeButton.setOnClickListener { showKeyboard(directEditor) }
         val root = findViewById<View>(R.id.bluetooth_keyboard_root)
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
@@ -183,7 +176,6 @@ class BluetoothKeyboardActivity : Activity() {
         }
         ViewCompat.requestApplyInsets(root)
         feedback.text = savedInstanceState?.getString(STATE_FEEDBACK).orEmpty()
-        updateModeHelp()
         showHosts(emptyList())
         render(session.state)
     }
@@ -199,6 +191,7 @@ class BluetoothKeyboardActivity : Activity() {
         }
         session.setInputEnabled(true)
         editor.resumeInput()
+        directEditor.resumeInput()
         render(session.state)
         if (session.state.phase == Phase.READY || session.state.phase == Phase.CONNECTED) refreshHosts()
         pendingAction?.let {
@@ -212,7 +205,10 @@ class BluetoothKeyboardActivity : Activity() {
         resumed = false
         cancelSend()
         editor.suspendInput()
+        directEditor.suspendInput()
         editor.inputAllowed = false
+        directEditor.inputAllowed = false
+        directEditor.clearDraft()
         clearModifiers()
         if (ownedSession) session.setInputEnabled(false)
         updateControls()
@@ -220,6 +216,7 @@ class BluetoothKeyboardActivity : Activity() {
     }
 
     override fun onStop() {
+        remoteSettings.stopSharing()
         if (BluetoothKeyboardRuntime.observer === observer) BluetoothKeyboardRuntime.observer = null
         super.onStop()
     }
@@ -228,15 +225,17 @@ class BluetoothKeyboardActivity : Activity() {
         pendingAction = null
         cancelSend()
         if (BluetoothKeyboardRuntime.observer === observer) BluetoothKeyboardRuntime.observer = null
-        editor.transmitText = { _, complete -> complete(false) }
         editor.transmitKey = { _, _ -> false }
         editor.onSendingChanged = { }
+        directEditor.transmitText = { _, complete -> complete(false) }
+        directEditor.transmitKey = { _, _ -> false }
+        directEditor.onSendingChanged = { }
         super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString(STATE_MARKER, markerToken)
-        outState.putBoolean(STATE_IMMEDIATE, editor.mode == RemoteKeyboardEditText.Mode.IMMEDIATE)
+        outState.putBoolean(STATE_IMMEDIATE, singleDeviceImmediate)
         outState.putString(STATE_FEEDBACK, pendingSend?.let {
             getString(if (it.attempted) R.string.bluetooth_keyboard_send_interrupted else R.string.bluetooth_keyboard_send_cancelled)
         } ?: feedback.text.toString())
@@ -383,10 +382,25 @@ class BluetoothKeyboardActivity : Activity() {
 
     private fun updateControls() {
         val state = session.state
-        val busy = pendingSend != null || editor.isSending
-        val connected = ownsInput() && state.phase == Phase.CONNECTED
-        editor.inputAllowed = connected
-        editor.isEnabled = connected
+        updateInputDevices(state)
+        val busy = pendingSend != null || editor.isSending || directEditor.isSending
+        val editable = ownsInput() && inputDevices.isNotEmpty()
+        val hasTarget = editable && inputTarget != null
+        val multipleDevices = inputDevices.size > 1
+        val directInputActive = directTarget != null
+        val showDraft = inputDevices.isNotEmpty() && !directInputActive
+        draftControls.visibility = if (showDraft) View.VISIBLE else View.GONE
+        val deviceListVisible = if (multipleDevices) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.remote_input_devices_label).visibility = deviceListVisible
+        inputDeviceList.visibility = deviceListVisible
+        editor.inputAllowed = editable && showDraft && inputTarget != null
+        editor.isEnabled = editor.inputAllowed
+        directEditor.visibility = if (directInputActive) View.VISIBLE else View.GONE
+        directEditor.inputAllowed = editable && directInputActive
+        directEditor.isEnabled = directEditor.inputAllowed
+        for (index in 0 until inputDeviceList.childCount) {
+            inputDeviceList.getChildAt(index).isEnabled = editable && !busy
+        }
         startButton.isEnabled = ownsInput() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
             (state.phase == Phase.IDLE || state.phase == Phase.ERROR)
         disconnectButton.isEnabled = ownsInput() && state.phase != Phase.IDLE
@@ -395,25 +409,102 @@ class BluetoothKeyboardActivity : Activity() {
         connectButton.isEnabled = ready && hosts.isNotEmpty()
         refreshButton.isEnabled = resumed && (state.phase == Phase.READY || state.phase == Phase.CONNECTED) && !busy
         discoverButton.isEnabled = ready
-        sendButton.isEnabled = connected && !busy && !editor.text.isNullOrEmpty()
-        clearButton.isEnabled = !busy && !editor.text.isNullOrEmpty()
-        immediate.isEnabled = resumed && !busy
-        controlButton.isEnabled = connected && !busy
-        modifiers.forEach { (view, _) -> view.isEnabled = connected && !busy }
-        showImeButton.isEnabled = connected && !busy
-        chooseImeButton.isEnabled = resumed && !busy
+        immediate.visibility = if (inputDevices.isEmpty()) View.GONE else View.VISIBLE
+        immediate.isEnabled = editable && !busy && !multipleDevices
+        updatingMode = true
+        immediate.isChecked = !multipleDevices && singleDeviceImmediate
+        updatingMode = false
+        controlButton.isEnabled = hasTarget && !busy && showDraft
+        val controlsVisibility = if (hasTarget && showDraft) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.bluetooth_keyboard_modifiers_panel).visibility = controlsVisibility
+        findViewById<TextView>(R.id.bluetooth_keyboard_mapping_help_view).apply {
+            visibility = controlsVisibility
+            setText(if (inputTarget?.wifi == true) R.string.remote_settings_wifi_mapping_help
+                else R.string.bluetooth_keyboard_mapping_help)
+        }
+        modifiers.forEach { (view, _) -> view.isEnabled = hasTarget && !busy && showDraft }
+        showImeButton.visibility = if (directInputActive) View.VISIBLE else View.GONE
+        showImeButton.isEnabled = directEditor.inputAllowed && !busy
     }
 
-    private fun updateModeHelp() {
-        modeHelp.setText(if (editor.mode == RemoteKeyboardEditText.Mode.IMMEDIATE) {
-            R.string.bluetooth_keyboard_immediate_help
-        } else R.string.bluetooth_keyboard_manual_help)
+    private fun updateInputDevices(state: State) {
+        val devices = buildList {
+            state.host?.takeIf { state.phase == Phase.CONNECTED }?.let { host ->
+                add(InputDevice(host.address, getString(R.string.remote_settings_bluetooth_name, host.name), wifi = false))
+            }
+            remoteSettings.browsers.forEach { browser ->
+                add(InputDevice(browser.id, getString(R.string.remote_settings_browser_name, browser.number), wifi = true))
+            }
+        }
+        if (devices != inputDevices) {
+            selectedInputId = selectedInputId?.takeIf { id ->
+                inputDevices.size > 1 && devices.size > 1 && devices.any { it.id == id }
+            }
+            inputDevices = devices
+            showInputDevices(devices)
+        }
+        val target = devices.singleOrNull() ?: devices.firstOrNull { it.id == selectedInputId }
+        val direct = devices.singleOrNull().takeIf { singleDeviceImmediate }
+        if (directTarget == direct && inputTarget == target) return
+        val oldInput = if (directTarget != null) directEditor else editor
+        val modeChanged = directTarget != direct
+        inputTarget = target
+        directTarget = direct
+        directEditor.allowDirectComposition = direct?.wifi == true
+        if ((modeChanged || target == null) && oldInput.hasFocus()) {
+            getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(oldInput.windowToken, 0)
+            oldInput.clearFocus()
+        }
+        cancelSend()
+        clearModifiers()
+        editor.suspendInput()
+        directEditor.suspendInput()
+        directEditor.clearDraft()
+        if (resumed) {
+            editor.resumeInput()
+            directEditor.resumeInput()
+        }
     }
 
-    private fun transmitText(text: String, complete: (Boolean) -> Unit) {
-        val modifierMask = takeModifiers()
+    private fun showInputDevices(devices: List<InputDevice>) {
+        inputDeviceList.removeAllViews()
+        inputDeviceList.clearCheck()
+        if (devices.size < 2) return
+        val color = getColor(R.color.management_text)
+        for (device in devices) {
+            val row = RadioButton(this).apply {
+                id = View.generateViewId()
+                text = device.label
+                setTextColor(color)
+                buttonTintList = ColorStateList.valueOf(color)
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.management_body_size))
+                minHeight = (48 * resources.displayMetrics.density).toInt()
+                setOnClickListener {
+                    selectedInputId = device.id
+                    updateControls()
+                }
+            }
+            inputDeviceList.addView(row, RadioGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            if (selectedInputId == device.id) inputDeviceList.check(row.id)
+        }
+    }
+
+    private fun showKeyboard(input: RemoteKeyboardEditText) {
+        if (!input.inputAllowed || !input.requestFocus()) return
+        input.post {
+            if (input.inputAllowed && input.hasFocus()) {
+                getSystemService(InputMethodManager::class.java)?.let { ime ->
+                    ime.restartInput(input)
+                    ime.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+                }
+            }
+        }
+    }
+
+    private fun transmitText(target: InputDevice?, text: String, complete: (Boolean) -> Unit) {
         val state = session.state
-        if (!ownsInput() || pendingSend != null || state.phase != Phase.CONNECTED || state.host == null) {
+        if (!canSendTo(target) || target == null) {
             showMessage(R.string.bluetooth_keyboard_input_unavailable)
             complete(false)
             return
@@ -421,6 +512,12 @@ class BluetoothKeyboardActivity : Activity() {
         if (text.length > MAX_TEXT_LENGTH) {
             showMessage(R.string.bluetooth_keyboard_too_long)
             complete(false)
+            return
+        }
+        if (target.wifi) {
+            val accepted = remoteSettings.sendText(target.id, text)
+            if (!accepted) showMessage(R.string.remote_settings_send_failed)
+            complete(accepted)
             return
         }
         val strokes = HidTextEncoder.strokes(text, capsLock = state.leds and 2 != 0)
@@ -433,7 +530,8 @@ class BluetoothKeyboardActivity : Activity() {
             complete(true)
             return
         }
-        val job = SendJob(++sendGeneration, state.host.address, strokes, modifierMask, complete)
+        val modifierMask = takeModifiers()
+        val job = SendJob(++sendGeneration, target.id, strokes, modifierMask, complete)
         pendingSend = job
         feedback.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE
         feedback.text = getString(R.string.bluetooth_keyboard_sending, 0, strokes.size)
@@ -486,15 +584,23 @@ class BluetoothKeyboardActivity : Activity() {
     }
 
     private fun transmitControl(usage: Int, modifiers: Int): Boolean {
-        val mask = modifiers or takeModifiers()
-        if (!ownsInput() || pendingSend != null || session.state.phase != Phase.CONNECTED) {
+        val target = inputTarget
+        if (!canSendTo(target) || target == null) {
             showMessage(R.string.bluetooth_keyboard_input_unavailable)
             return false
+        }
+        val mask = modifiers or takeModifiers()
+        if (target.wifi) return remoteSettings.sendKey(target.id, HidTextEncoder.Stroke(usage, mask)).also {
+            if (!it) showMessage(R.string.remote_settings_send_failed)
         }
         return session.tap(usage, mask).also {
             if (!it) showMessage(R.string.bluetooth_keyboard_send_failed)
         }
     }
+
+    private fun canSendTo(target: InputDevice?): Boolean = ownsInput() && pendingSend == null && target != null &&
+        if (target.wifi) remoteSettings.browsers.any { it.id == target.id }
+        else session.state.phase == Phase.CONNECTED && session.state.host?.address == target.id
 
     private fun showControlMenu() {
         val menu = PopupMenu(this, controlButton)
@@ -528,6 +634,8 @@ class BluetoothKeyboardActivity : Activity() {
     private fun clearModifiers() { modifiers.forEach { (view, _) -> view.isChecked = false } }
     private fun ownsInput() = resumed && BluetoothKeyboardRuntime.observer === observer
     private fun showMessage(message: Int) { feedback.setText(message) }
+
+    internal fun startLoopbackBrowserForTest() = remoteSettings.startLoopbackForTest()
 
     private fun failureMessage(failure: Failure?) = when (failure) {
         Failure.UNSUPPORTED -> R.string.bluetooth_keyboard_unsupported

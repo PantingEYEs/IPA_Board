@@ -9,11 +9,14 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.text.InputType
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.RadioGroup
 import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.widget.SwitchCompat
@@ -38,6 +41,9 @@ import com.example.ipa_board.ime.RemoteKeyboardMode
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import org.json.JSONObject
+import java.net.Socket
+import java.net.URI
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -83,9 +89,12 @@ class BluetoothKeyboardUiTest {
             changed = BluetoothKeyboardRuntime::notifyState
         )
         lateinit var scenario: ActivityScenario<BluetoothKeyboardActivity>
+        private lateinit var screen: BluetoothKeyboardActivity
+        var browser: BrowserFixture? = null
 
         fun onUi(body: (BluetoothKeyboardActivity, RemoteKeyboardEditText) -> Unit) {
             scenario.onActivity { activity ->
+                screen = activity
                 val editor = editor(activity)
                 assertFalse("The owned editor must not acquire the real IME", editor.hasFocus())
                 assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM != 0)
@@ -94,20 +103,75 @@ class BluetoothKeyboardUiTest {
         }
 
         /** Called on the main thread after onResume, without invoking the permission-requesting Start button. */
-        fun connectIncoming() {
+        fun connectIncoming(selectBluetooth: Boolean = true) {
             session.start()
             backend.callback.onReady()
             backend.callback.onConnectionChanged(host, Connection.CONNECTED)
             assertEquals(Phase.CONNECTED, session.state.phase)
+            if (browser != null && selectBluetooth) selectDevice(screen, 0)
         }
     }
 
-    @Test fun acceptedCommandsDoNotEnableInputUntilTheConnectedCallback() = withFixture { f ->
+    private class BrowserFixture(url: String) {
+        private val uri = URI(url)
+        private val session = JSONObject(post("session", "").substringAfter("\r\n\r\n")).getString("session")
+
+        init {
+            receivedInput() // Simulate the browser reporting its first focused field.
+        }
+
+        fun receivedInput(): List<Pair<String, String>> = buildList {
+            val events = JSONObject(post("input", session).substringAfter("\r\n\r\n")).getJSONArray("events")
+            for (index in 0 until events.length()) {
+                val event = events.getJSONObject(index)
+                val field = if (event.has("text")) "text" else "key"
+                add(field to event.getString(field))
+            }
+        }
+
+        private fun post(path: String, session: String): String = Socket(uri.host, uri.port).use { socket ->
+            socket.soTimeout = 3000
+            val request = "POST /api/$path HTTP/1.1\r\nHost: ${uri.rawAuthority}\r\nX-IPA-Session: $session\r\n" +
+                "X-IPA-Focus: 1\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"
+            socket.getOutputStream().write(request.toByteArray())
+            socket.getInputStream().readBytes().decodeToString()
+        }
+    }
+
+    @Test fun settingsEntryOpensOneScreenForBrowserSharingAndBluetooth() {
+        val monitor = instrumentation.addMonitor(BluetoothKeyboardActivity::class.java.name, null, false)
+        try {
+            ActivityScenario.launch(SettingsActivity::class.java).use { settings ->
+                settings.onActivity { assertTrue(it.findViewById<View>(R.id.btn_entry_remote).performClick()) }
+                val screen = instrumentation.waitForMonitorWithTimeout(monitor, 5000)
+                assertTrue(screen is BluetoothKeyboardActivity)
+                instrumentation.runOnMainSync {
+                    try {
+                        assertEquals(screen.getString(R.string.bluetooth_keyboard_start),
+                            button(screen, R.id.bluetooth_keyboard_start).text.toString())
+                        val toggle = button(screen, R.id.remote_settings_toggle)
+                        assertTrue(toggle.isEnabled)
+                        assertEquals(screen.getString(R.string.remote_settings_start), toggle.text.toString())
+                        val sharing = screen.findViewById<TextView>(R.id.remote_settings_connection)
+                        assertEquals(screen.getString(R.string.remote_settings_stopped), sharing.text.toString())
+                        assertEquals(View.GONE, button(screen, R.id.remote_settings_copy_address).visibility)
+                        assertFalse(editor(screen).isEnabled)
+                    } finally {
+                        screen.finish()
+                    }
+                }
+            }
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
+    }
+
+    @Test fun acceptedCommandsDoNotEnableInputUntilTheConnectedCallback() = withFixture(withBrowser = false) { f ->
         f.onUi { activity, editor ->
             assertStatus(activity, R.string.bluetooth_keyboard_idle)
             assertFalse(editor.inputAllowed)
             assertFalse(editor.isEnabled)
-            assertFalse(button(activity, R.id.bluetooth_keyboard_send).isEnabled)
+            assertFalse(devices(activity).getChildAt(0)?.isEnabled == true)
             assertFalse(button(activity, R.id.bluetooth_keyboard_control_keys).isEnabled)
             assertFalse(button(activity, R.id.bluetooth_keyboard_show_ime).isEnabled)
             assertNull(editor.onCreateInputConnection(EditorInfo()))
@@ -130,11 +194,12 @@ class BluetoothKeyboardUiTest {
 
             f.backend.callback.onConnectionChanged(host, Connection.CONNECTED)
             assertStatus(activity, R.string.bluetooth_keyboard_connected, host.name)
-            assertTrue(editor.inputAllowed)
-            assertTrue(editor.isEnabled)
+            assertFalse(editor.inputAllowed)
+            assertTrue(directEditor(activity).isEnabled)
+            assertEquals(View.GONE, activity.findViewById<View>(R.id.remote_draft_controls).visibility)
             assertTrue(button(activity, R.id.bluetooth_keyboard_show_ime).isEnabled)
-            assertTrue(button(activity, R.id.bluetooth_keyboard_control_keys).isEnabled)
-            assertFalse(button(activity, R.id.bluetooth_keyboard_send).isEnabled)
+            assertFalse(button(activity, R.id.bluetooth_keyboard_control_keys).isEnabled)
+            assertFalse(devices(activity).getChildAt(0)?.isEnabled == true)
             assertEquals(1, f.backend.reports.size)
             assertArrayEquals(ByteArray(8), f.backend.reports.single())
             f.backend.callback.onLedsChanged(2)
@@ -155,13 +220,92 @@ class BluetoothKeyboardUiTest {
         }
     }
 
-    @Test fun switchingModeKeepsTheDraftAndUnsupportedTextRejectsTheWholeBatch() = withFixture { f ->
+    @Test fun singleDeviceUsesDirectInputAndMultipleDevicesCanSelectTheBrowser() = withFixture { f ->
+        f.onUi { activity, _ ->
+            assertEquals(View.GONE, activity.findViewById<View>(R.id.remote_draft_controls).visibility)
+            assertTrue(button(activity, R.id.bluetooth_keyboard_show_ime).isShown)
+            val immediate = activity.findViewById<SwitchCompat>(R.id.bluetooth_keyboard_immediate)
+            assertTrue(immediate.isChecked && immediate.isEnabled)
+            val info = EditorInfo()
+            val wifiInput = requireNotNull(directEditor(activity).onCreateInputConnection(info))
+            assertEquals(InputType.TYPE_TEXT_VARIATION_NORMAL, info.inputType and InputType.TYPE_MASK_VARIATION)
+            assertTrue(wifiInput.setComposingText("nihao", 1))
+            assertTrue(wifiInput.commitText("你好😀", 1))
+            assertTrue(connection(directEditor(activity)).deleteSurroundingText(1, 0))
+            assertTrue(directEditor(activity).onKeyDown(KeyEvent.KEYCODE_DPAD_LEFT,
+                KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT)))
+        }
+        val initialInput = listOf("text" to "你好😀", "key" to "Backspace", "key" to "ArrowLeft")
+        assertEquals(initialInput, requireNotNull(f.browser).receivedInput())
+        f.onUi { activity, editor ->
+            f.connectIncoming(selectBluetooth = false)
+            assertTrue(activity.findViewById<View>(R.id.remote_draft_controls).isShown)
+            assertFalse(button(activity, R.id.bluetooth_keyboard_show_ime).isShown)
+            val immediate = activity.findViewById<SwitchCompat>(R.id.bluetooth_keyboard_immediate)
+            assertFalse(immediate.isChecked)
+            assertFalse(immediate.isEnabled)
+            assertEquals(2, devices(activity).childCount)
+            assertFalse(editor.inputAllowed)
+            f.backend.reports.clear()
+            selectDevice(activity, 1)
+            assertTrue(connection(editor).commitText("selected browser", 1))
+            selectDevice(activity, 0)
+            assertTrue(button(activity, R.id.bluetooth_keyboard_control_keys).isEnabled)
+            selectDevice(activity, 1)
+            assertTrue(button(activity, R.id.bluetooth_keyboard_control_keys).isEnabled)
+            assertEquals("selected browser", editor.text.toString())
+            assertTrue(f.backend.reports.isEmpty())
+        }
+        assertEquals(initialInput, requireNotNull(f.browser).receivedInput())
+        f.onUi { activity, _ -> sendWithEnter(activity) }
+        val afterDraft = initialInput + ("text" to "selected browser")
+        assertEquals(afterDraft, requireNotNull(f.browser).receivedInput())
+        f.onUi { activity, editor ->
+            assertTrue(connection(editor).commitText("a汉", 1))
+            sendWithEnter(activity)
+            assertEquals("", editor.text.toString())
+            assertTrue(f.backend.reports.isEmpty())
+        }
+        assertEquals(afterDraft + ("text" to "a汉"), requireNotNull(f.browser).receivedInput())
+        f.onUi { activity, _ ->
+            assertTrue(button(activity, R.id.bluetooth_keyboard_disconnect).performClick())
+            val immediate = activity.findViewById<SwitchCompat>(R.id.bluetooth_keyboard_immediate)
+            assertTrue(immediate.isChecked && immediate.isEnabled)
+            assertTrue(button(activity, R.id.bluetooth_keyboard_show_ime).isShown)
+        }
+    }
+
+    @Test fun aSingleBluetoothDeviceReceivesCommittedTextWithoutASendButton() = withFixture(withBrowser = false) { f ->
+        f.onUi { activity, _ ->
+            f.connectIncoming()
+            f.backend.reports.clear()
+            assertTrue(button(activity, R.id.bluetooth_keyboard_show_ime).isShown)
+            assertFalse(devices(activity).isShown)
+            val info = EditorInfo()
+            val input = requireNotNull(directEditor(activity).onCreateInputConnection(info))
+            assertEquals(InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, info.inputType and InputType.TYPE_MASK_VARIATION)
+            assertTrue(input.commitText("a", 1))
+            assertTrue(directEditor(activity).isSending)
+        }
+        awaitSendFinished(f)
+        f.onUi { activity, _ ->
+            assertEquals("", directEditor(activity).text.toString())
+            assertReports(f.backend.reports, listOf(0x04 to 0))
+        }
+    }
+
+    @Test fun switchingModeKeepsTheDraftAndUnsupportedTextRejectsTheWholeBatch() = withFixture(withBrowser = false) { f ->
         f.onUi { activity, editor ->
             f.connectIncoming()
             f.backend.reports.clear()
-            assertEquals(RemoteKeyboardEditText.Mode.MANUAL, editor.mode)
-            assertTrue(connection(editor).commitText("local draft", 1))
             val mode = activity.findViewById<SwitchCompat>(R.id.bluetooth_keyboard_immediate)
+            assertTrue(mode.isChecked)
+            clickMode(mode)
+            assertFalse(mode.isChecked)
+            assertFalse(button(activity, R.id.bluetooth_keyboard_show_ime).isShown)
+            assertTrue(activity.findViewById<View>(R.id.remote_draft_controls).isShown)
+            assertFalse(devices(activity).isShown)
+            assertTrue(connection(editor).commitText("local draft", 1))
             clickMode(mode)
             assertFalse(mode.isChecked)
             assertEquals(RemoteKeyboardEditText.Mode.MANUAL, editor.mode)
@@ -169,7 +313,7 @@ class BluetoothKeyboardUiTest {
             assertMessage(activity, R.string.bluetooth_keyboard_switch_empty)
 
             editor.setText("ASCII 中 suffix")
-            assertTrue(button(activity, R.id.bluetooth_keyboard_send).performClick())
+            sendWithEnter(activity)
             assertFalse(editor.isSending)
             assertEquals("ASCII 中 suffix", editor.text.toString())
             assertMessage(activity, R.string.bluetooth_keyboard_unsupported_text)
@@ -178,19 +322,13 @@ class BluetoothKeyboardUiTest {
             editor.clearDraft()
             clickMode(mode)
             assertTrue(mode.isChecked)
-            assertEquals(RemoteKeyboardEditText.Mode.IMMEDIATE, editor.mode)
-            assertEquals(activity.getString(R.string.bluetooth_keyboard_immediate_help),
-                activity.findViewById<TextView>(R.id.bluetooth_keyboard_mode_help).text.toString())
-            assertTrue(connection(editor).commitText("A😀B", 1))
-            assertFalse(editor.isSending)
-            assertEquals("A😀B", editor.text.toString())
+            assertTrue(button(activity, R.id.bluetooth_keyboard_show_ime).isShown)
+            val direct = directEditor(activity)
+            assertTrue(connection(direct).commitText("A😀B", 1))
+            assertFalse(direct.isSending)
+            assertEquals("", direct.text.toString())
             assertMessage(activity, R.string.bluetooth_keyboard_unsupported_text)
             assertTrue(f.backend.reports.isEmpty())
-            clickMode(mode)
-            assertTrue(mode.isChecked)
-            assertEquals(RemoteKeyboardEditText.Mode.IMMEDIATE, editor.mode)
-            assertEquals("A😀B", editor.text.toString())
-            assertMessage(activity, R.string.bluetooth_keyboard_switch_empty)
         }
     }
 
@@ -201,11 +339,11 @@ class BluetoothKeyboardUiTest {
             f.backend.reports.clear()
             activity.findViewById<CheckBox>(R.id.bluetooth_keyboard_ctrl).isChecked = true
             assertTrue(connection(editor).commitText("aA!", 1))
-            assertTrue(button(activity, R.id.bluetooth_keyboard_send).performClick())
+            sendWithEnter(activity)
             assertTrue(editor.isSending)
             assertEquals("aA!", editor.text.toString())
             assertTrue("Transmission starts asynchronously", f.backend.reports.isEmpty())
-            assertFalse(button(activity, R.id.bluetooth_keyboard_send).isEnabled)
+            assertFalse(devices(activity).getChildAt(0)?.isEnabled == true)
             assertFalse(activity.findViewById<SwitchCompat>(R.id.bluetooth_keyboard_immediate).isEnabled)
             assertFalse(activity.findViewById<CheckBox>(R.id.bluetooth_keyboard_ctrl).isChecked)
             assertFalse(connection(editor).commitText("late edit", 1))
@@ -217,7 +355,7 @@ class BluetoothKeyboardUiTest {
             assertReports(f.backend.reports, listOf(0x04 to 3, 0x04 to 1, 0x1E to 3))
             f.backend.reports.clear()
             assertTrue(connection(editor).commitText("b", 1))
-            assertTrue(button(activity, R.id.bluetooth_keyboard_send).performClick())
+            sendWithEnter(activity)
         }
         awaitSendFinished(f)
         f.onUi { _, editor ->
@@ -232,7 +370,7 @@ class BluetoothKeyboardUiTest {
             f.backend.reports.clear()
             f.backend.failNextKeyDown = true
             assertTrue(connection(editor).commitText("ab", 1))
-            assertTrue(button(activity, R.id.bluetooth_keyboard_send).performClick())
+            sendWithEnter(activity)
         }
         awaitSendFinished(f)
         f.onUi { activity, editor ->
@@ -245,7 +383,7 @@ class BluetoothKeyboardUiTest {
 
             f.connectIncoming()
             assertTrue("Reconnect may release keys but must not retry the draft", f.backend.keyDowns().isEmpty())
-            assertTrue(button(activity, R.id.bluetooth_keyboard_send).performClick())
+            sendWithEnter(activity)
             assertTrue(editor.isSending)
             // Both actions happen in one UI turn, before a delayed keystroke can run.
             assertTrue(button(activity, R.id.bluetooth_keyboard_disconnect).performClick())
@@ -262,7 +400,7 @@ class BluetoothKeyboardUiTest {
             assertEquals("ab", editor.text.toString())
             assertTrue(f.backend.keyDowns().isEmpty())
             f.backend.reports.clear()
-            assertTrue(button(activity, R.id.bluetooth_keyboard_send).performClick())
+            sendWithEnter(activity)
         }
         awaitSendFinished(f)
         f.onUi { _, editor ->
@@ -282,7 +420,7 @@ class BluetoothKeyboardUiTest {
                 f.connectIncoming()
                 f.backend.reports.clear()
                 editor.setText(draft)
-                assertTrue(button(activity, R.id.bluetooth_keyboard_send).performClick())
+                sendWithEnter(activity)
                 assertTrue(editor.isSending)
             }
             f.scenario.moveToState(Lifecycle.State.CREATED)
@@ -305,7 +443,7 @@ class BluetoothKeyboardUiTest {
                 assertEquals(Phase.IDLE, f.session.state.phase)
                 assertEquals(1, f.backend.closeCount)
                 assertFalse(editor.inputAllowed)
-                assertFalse(button(activity, R.id.bluetooth_keyboard_send).isEnabled)
+                assertFalse(devices(activity).getChildAt(0)?.isEnabled == true)
                 assertEquals(draft, editor.text.toString())
                 assertMessage(activity, R.string.bluetooth_keyboard_permission)
                 assertEquals(downCount, f.backend.keyDowns().size)
@@ -317,14 +455,14 @@ class BluetoothKeyboardUiTest {
     fun recreationKeepsDraftAndModeWithoutInventingConnectionOrReplacingEngineSnapshot() {
         requirePermissionNotGranted()
         withEngineSnapshot { expected ->
-            withFixture { f ->
+            withFixture(withBrowser = false) { f ->
                 var marker: String? = null
                 f.onUi { activity, editor ->
                     f.connectIncoming()
                     val mode = activity.findViewById<SwitchCompat>(R.id.bluetooth_keyboard_immediate)
                     clickMode(mode)
-                    assertTrue(mode.isChecked)
-                    assertEquals(RemoteKeyboardEditText.Mode.IMMEDIATE, editor.mode)
+                    assertFalse(mode.isChecked)
+                    assertEquals(RemoteKeyboardEditText.Mode.MANUAL, editor.mode)
                     editor.setText("unsent local draft")
                     marker = editor.privateImeOptions
                     assertEquals(expected, engineValues())
@@ -332,13 +470,13 @@ class BluetoothKeyboardUiTest {
                 f.scenario.recreate()
                 f.onUi { activity, editor ->
                     assertEquals("unsent local draft", editor.text.toString())
-                    assertEquals(RemoteKeyboardEditText.Mode.IMMEDIATE, editor.mode)
-                    assertTrue(activity.findViewById<SwitchCompat>(R.id.bluetooth_keyboard_immediate).isChecked)
+                    assertEquals(RemoteKeyboardEditText.Mode.MANUAL, editor.mode)
+                    assertFalse(activity.findViewById<SwitchCompat>(R.id.bluetooth_keyboard_immediate).isChecked)
                     assertEquals(marker, editor.privateImeOptions)
                     assertEquals(Phase.IDLE, f.session.state.phase)
                     assertStatus(activity, R.string.bluetooth_keyboard_idle)
                     assertFalse(editor.inputAllowed)
-                    assertFalse(button(activity, R.id.bluetooth_keyboard_send).isEnabled)
+                    assertFalse(devices(activity).getChildAt(0)?.isEnabled == true)
                     assertEquals(1, f.backend.closeCount)
                     assertTrue(f.backend.keyDowns().isEmpty())
                     f.backend.callback.onConnectionChanged(host, Connection.CONNECTED)
@@ -351,7 +489,7 @@ class BluetoothKeyboardUiTest {
         }
     }
 
-    private fun withFixture(body: (Fixture) -> Unit) {
+    private fun withFixture(withBrowser: Boolean = true, body: (Fixture) -> Unit) {
         val app = context.applicationContext as Application
         // Set this before the window starts, including after recreate. Merely hiding the keyboard
         // after launch would let the real IME observe this screen's private mode marker first.
@@ -365,6 +503,11 @@ class BluetoothKeyboardUiTest {
                 // onActivityCreated runs inside super.onCreate, before this screen inflates its
                 // layout. The window flag already excludes the IME; views are available now.
                 editor(activity).apply {
+                    showSoftInputOnFocus = false
+                    isFocusable = false
+                    clearFocus()
+                }
+                directEditor(activity).apply {
                     showSoftInputOnFocus = false
                     isFocusable = false
                     clearFocus()
@@ -384,6 +527,12 @@ class BluetoothKeyboardUiTest {
         try {
             ActivityScenario.launch(BluetoothKeyboardActivity::class.java).use { scenario ->
                 fixture.scenario = scenario
+                if (withBrowser) {
+                    lateinit var url: String
+                    scenario.onActivity { url = it.startLoopbackBrowserForTest() }
+                    fixture.browser = BrowserFixture(url)
+                    instrumentation.waitForIdleSync()
+                }
                 body(fixture)
             }
         } finally {
@@ -398,7 +547,7 @@ class BluetoothKeyboardUiTest {
         val deadline = SystemClock.uptimeMillis() + 3_000L
         do {
             var finished = false
-            f.onUi { _, editor -> finished = !editor.isSending }
+            f.onUi { activity, editor -> finished = !editor.isSending && !directEditor(activity).isSending }
             if (finished) return
             SystemClock.sleep(10)
         } while (SystemClock.uptimeMillis() < deadline)
@@ -470,6 +619,19 @@ class BluetoothKeyboardUiTest {
     }
 
     private fun editor(activity: Activity): RemoteKeyboardEditText = activity.findViewById(R.id.bluetooth_keyboard_editor)
+    private fun directEditor(activity: Activity): RemoteKeyboardEditText = activity.findViewById(R.id.remote_direct_editor)
+    private fun devices(activity: Activity): RadioGroup = activity.findViewById(R.id.remote_input_devices)
+    private fun selectDevice(activity: Activity, position: Int) {
+        val device = devices(activity).getChildAt(position)
+        assertTrue(device.isEnabled)
+        assertTrue(device.performClick())
+    }
+
+    private fun sendWithEnter(activity: Activity) {
+        val info = EditorInfo()
+        val input = requireNotNull(editor(activity).onCreateInputConnection(info))
+        assertTrue(KeyboardInputController().handle(KeySlot(1f, action = KeyAction.ENTER), input, info))
+    }
     private fun connection(editor: RemoteKeyboardEditText) = requireNotNull(editor.onCreateInputConnection(EditorInfo()))
     private fun button(activity: Activity, id: Int): Button = activity.findViewById(id)
     private fun clickMode(mode: SwitchCompat) {

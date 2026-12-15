@@ -17,20 +17,24 @@ import java.security.MessageDigest
 
 /** Edits geometry of existing Popup items. Android's keyboard page remains the source of truth. */
 internal class PopupWebEditor(private val context: Context) {
-    fun request(path: String, bytes: ByteArray): LanEditorServer.Response = try {
+    val routes = listOf("pages", "page", "save").associate { action ->
+        "/api/popup/$action" to { bytes: ByteArray -> request(action, bytes) }
+    }
+
+    private fun request(action: String, bytes: ByteArray): LanEditorServer.Response = try {
         val text = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
         LayoutFileManager.requireJsonStructure(text)
         val request = JSONObject(text)
         synchronized(LayoutFileManager) {
-            when (path) {
-                "/api/pages" -> json(JSONObject().put("pages", JSONArray().apply {
+            when (action) {
+                "pages" -> json(JSONObject().put("pages", JSONArray().apply {
                     LayoutFileManager.getLayoutOrder(context).forEach { filename ->
                         LayoutFileManager.loadLayout(context, filename)?.let { page ->
                             put(JSONObject().put("id", filename).put("name", page.name))
                         }
                     }
                 }))
-                "/api/page", "/api/save" -> editPage(path, request)
+                "page", "save" -> editPage(action, request)
                 else -> error(404, "Not found.")
             }
         }
@@ -44,12 +48,12 @@ internal class PopupWebEditor(private val context: Context) {
         error(500, "Could not read or save the keyboard page.")
     }
 
-    private fun editPage(path: String, request: JSONObject): LanEditorServer.Response {
+    private fun editPage(action: String, request: JSONObject): LanEditorServer.Response {
         val filename = request.getString("id")
         if (!filename.endsWith(".json", ignoreCase = true)) return error(404, "Keyboard page not found.")
         LayoutFileManager.layoutFile(context, filename) // Reject traversal or a file outside the layouts directory.
         val page = LayoutFileManager.loadLayout(context, filename) ?: return error(404, "Keyboard page not found.")
-        if (path == "/api/page") return json(pageData(page))
+        if (action == "page") return json(pageData(page))
         if (request.getString("revision") != revision(page)) {
             return error(409, "This keyboard page changed. Reload the page before saving again.")
         }
