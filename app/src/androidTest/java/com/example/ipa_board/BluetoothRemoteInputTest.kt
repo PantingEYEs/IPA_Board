@@ -90,6 +90,61 @@ class BluetoothRemoteInputTest {
         f.finishRequest(true)
     }
 
+    @Test fun wifiUsesTheSelectedSendModeAndPreservesCommittedUnicode() =
+        withEditor(RemoteKeyboardEditText.Mode.MANUAL) { f ->
+            f.editor.privateImeOptions = "bluetooth-editor-marker"
+            f.editor.wifiInput = true
+            val info = EditorInfo()
+            val wifi = f.connection(info)
+            assertNull(info.privateImeOptions)
+            assertTrue(wifi.setComposingText("ni", 1))
+            assertTrue(f.requests.isEmpty())
+            assertTrue(wifi.commitText("你 😀\n", 1))
+            assertTrue(f.requests.isEmpty())
+            assertTrue(f.editor.sendDraft())
+            assertEquals(listOf("你 😀\n"), f.requests.map { it.text })
+            assertTrue(f.keys.isEmpty())
+            f.finishRequest(true)
+
+            f.editor.wifiInput = false
+            assertFalse(wifi.commitText("stale", 1))
+            val bluetoothInfo = EditorInfo()
+            assertTrue(f.connection(bluetoothInfo).commitText("next", 1))
+            assertEquals("bluetooth-editor-marker", bluetoothInfo.privateImeOptions)
+            assertEquals(1, f.requests.size)
+            assertTrue(f.editor.sendDraft())
+            assertEquals(listOf("你 😀\n", "next"), f.requests.map { it.text })
+            f.finishRequest(true)
+
+            f.editor.wifiInput = true
+            f.editor.mode = RemoteKeyboardEditText.Mode.IMMEDIATE
+            assertTrue(f.connection().commitText("immediate", 1))
+            assertEquals("immediate", f.requests.last().text)
+            f.finishRequest(true)
+        }
+
+    @Test fun manualEnterSendsVisibleTextWithoutAppendingANewline() =
+        withEditor(RemoteKeyboardEditText.Mode.MANUAL) { f ->
+            f.editor.sendOnEnter = true
+            val info = EditorInfo()
+            val input = f.connection(info)
+            assertEquals(EditorInfo.IME_ACTION_SEND, info.imeOptions and EditorInfo.IME_MASK_ACTION)
+            assertEquals(0, info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION)
+            assertTrue(input.setComposingText("visible", 1))
+            assertTrue(input.performEditorAction(EditorInfo.IME_ACTION_SEND))
+            f.finishRequest(true)
+
+            val next = f.connection()
+            assertTrue(next.commitText("typed", 1))
+            assertTrue(next.commitText("\n", 1))
+            f.finishRequest(true)
+
+            assertTrue(f.connection().commitText("hardware", 1))
+            assertTrue(f.editor.onKeyDown(KeyEvent.KEYCODE_ENTER, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)))
+            assertEquals(listOf("visible", "typed", "hardware"), f.requests.map { it.text })
+            f.finishRequest(true)
+        }
+
     @Test fun finishOnlyConfirmsOnceWithoutInventingAnImeCandidate() = withEditor { f ->
         val ic = f.connection()
         assertTrue(ic.setComposingText("hao", 1))

@@ -11,25 +11,22 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.view.View
 import android.view.WindowManager
-import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputMethodManager
 import android.widget.Button
-import android.widget.EditText
 import android.widget.TextView
 import com.example.ipa_board.R
 import java.io.IOException
 import java.net.Inet4Address
+import java.net.InetAddress
 
 /** Owns the browser configuration session for the foreground Remote screen. */
-internal class RemoteSettingsSharing(private val activity: Activity) {
+internal class RemoteSettingsSharing(private val activity: Activity, private val onSharingChanged: () -> Unit) {
     private val connection = activity.findViewById<TextView>(R.id.remote_settings_connection)
     private val copyAddress = activity.findViewById<Button>(R.id.remote_settings_copy_address)
     private val toggle = activity.findViewById<Button>(R.id.remote_settings_toggle)
-    private val pairing = activity.findViewById<View>(R.id.remote_settings_pairing)
-    private val code = activity.findViewById<EditText>(R.id.remote_settings_code)
     private var server: LanEditorServer? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val manager get() = activity.getSystemService(ConnectivityManager::class.java)
+    val browsers get() = server?.browsers.orEmpty()
 
     init {
         toggle.setOnClickListener { if (server == null) startSharing() else stopSharing() }
@@ -37,12 +34,6 @@ internal class RemoteSettingsSharing(private val activity: Activity) {
             val url = server?.url ?: return@setOnClickListener
             val clipboard = activity.getSystemService(ClipboardManager::class.java) ?: return@setOnClickListener
             clipboard.setPrimaryClip(ClipData.newPlainText(activity.getText(R.string.remote_settings_title), url))
-        }
-        activity.findViewById<Button>(R.id.remote_settings_confirm).setOnClickListener { confirmPairing() }
-        code.setOnEditorActionListener { _, action, _ ->
-            if (action != EditorInfo.IME_ACTION_DONE) return@setOnEditorActionListener false
-            confirmPairing()
-            true
         }
     }
 
@@ -62,7 +53,8 @@ internal class RemoteSettingsSharing(private val activity: Activity) {
                 path to LanEditorServer.Response(200, type, activity.assets.open("lan-editor/$file").use { it.readBytes() })
             }
             val editor = PopupWebEditor(activity.applicationContext)
-            val running = LanEditorServer(address.second.address as Inet4Address, address.second.prefixLength, assets, editor.routes)
+            val running = LanEditorServer(address.second.address as Inet4Address, address.second.prefixLength,
+                assets, editor.routes, onReceiversChanged = ::notifyReceiversChanged)
             server = running
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onLost(network: Network) {
@@ -82,8 +74,8 @@ internal class RemoteSettingsSharing(private val activity: Activity) {
             activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             connection.text = running.url
             copyAddress.visibility = View.VISIBLE
-            pairing.visibility = View.VISIBLE
             toggle.setText(R.string.remote_settings_stop)
+            onSharingChanged()
         } catch (_: IOException) {
             stopSharing(R.string.remote_settings_start_error)
         } catch (_: RuntimeException) {
@@ -91,16 +83,24 @@ internal class RemoteSettingsSharing(private val activity: Activity) {
         }
     }
 
-    private fun confirmPairing() {
-        val running = server ?: return
-        if (!running.confirmPairing(code.text.toString())) {
-            code.error = activity.getString(R.string.remote_settings_wrong_code)
-            return
+    fun sendText(browserId: String, text: String): Boolean = server?.sendText(browserId, text) == true
+
+    /** Exercise the real browser transport on an isolated device without requiring a Wi-Fi network. */
+    internal fun startLoopbackForTest(): String {
+        check(server == null)
+        val address = InetAddress.getByName("127.0.0.1") as Inet4Address
+        return LanEditorServer(address, 8, emptyMap(), emptyMap(), preferredPort = 0,
+            onReceiversChanged = ::notifyReceiversChanged).also { server = it }.url
+    }
+
+    private fun notifyReceiversChanged() {
+        activity.window.decorView.post {
+            val running = server ?: return@post
+            val count = running.browsers.size
+            connection.text = if (count == 0) running.url else
+                activity.resources.getQuantityString(R.plurals.remote_settings_connected, count, running.url, count)
+            onSharingChanged()
         }
-        activity.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(code.windowToken, 0)
-        code.text.clear()
-        code.error = null
-        connection.text = activity.getString(R.string.remote_settings_confirmed, running.url)
     }
 
     private fun closeIfNetworkChanged(running: LanEditorServer) = activity.runOnUiThread {
@@ -123,11 +123,9 @@ internal class RemoteSettingsSharing(private val activity: Activity) {
         server?.close()
         server = null
         copyAddress.visibility = View.GONE
-        pairing.visibility = View.GONE
-        code.text.clear()
-        code.error = null
         activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         connection.setText(message)
         toggle.setText(R.string.remote_settings_start)
+        onSharingChanged()
     }
 }

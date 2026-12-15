@@ -21,6 +21,7 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.widget.*
+import com.example.ipa_board.bluetooth.RemoteKeyboardEditText
 import com.example.ipa_board.ime.*
 import com.example.ipa_board.emoji.*
 import com.example.ipa_board.diagnostics.*
@@ -590,7 +591,10 @@ class IpaBoardService : InputMethodService() {
                     return
                 }
                 slot.action == KeyAction.ENTER && composition.raw.isNotEmpty() -> {
-                    composition.literal()
+                    val editor = currentInputEditorInfo
+                    val sendDraft = editor != null && editor.packageName == packageName &&
+                        editor.privateImeOptions?.split(',')?.contains(RemoteKeyboardEditText.SEND_ON_ENTER_OPTION) == true
+                    if (composition.literal() && sendDraft) inputController.handle(slot, ic, editor)
                     if (inputController.consumeSingleShift()) applySettings()
                     return
                 }

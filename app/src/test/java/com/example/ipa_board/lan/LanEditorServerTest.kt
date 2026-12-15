@@ -47,7 +47,7 @@ class LanEditorServerTest {
         }
     }
 
-    @Test fun onlyTheBrowserConfirmedOnThePhoneCanEditSettings() {
+    @Test fun aBrowserCanConnectDirectlyAndEditWithTheExistingOriginRules() {
         val requests = mutableListOf<String>()
         val assets = mapOf("/" to LanEditorServer.Response.text(200, "Remote Settings"))
         val routes = mapOf("/api/popup/save" to { data: ByteArray ->
@@ -62,37 +62,44 @@ class LanEditorServerTest {
                 socket.getOutputStream().write(request.toByteArray())
                 socket.getInputStream().readBytes().decodeToString()
             }
-            fun post(path: String, session: String = "", origin: String = server.url, authority: String = host) = exchange(
+            fun post(path: String, session: String = "", after: Long = 0, origin: String = server.url, authority: String = host) = exchange(
                 "POST $path HTTP/1.1\r\nHost: $authority\r\nOrigin: $origin\r\n" +
-                "X-IPA-Session: $session\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}")
-            fun challenge(): Pair<String, String> {
-                val response = post("/api/pairing")
+                "X-IPA-Session: $session\r\nX-IPA-After: $after\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}")
+            fun connect(): String {
+                val response = post("/api/session")
                 assertTrue(response.startsWith("HTTP/1.1 200"))
-                val match = requireNotNull(Regex("""\{"session":"([a-f0-9-]+)","code":"([A-Z2-9])"\}""").find(response))
-                return match.groupValues[1] to match.groupValues[2]
+                val body = response.substringAfter("\r\n\r\n")
+                val match = requireNotNull(Regex("""\{"session":"([a-f0-9-]+)","browser":\d+\}""").matchEntire(body))
+                return match.groupValues[1]
             }
             assertTrue(exchange("GET / HTTP/1.1\r\nHost: $host\r\n\r\n").endsWith("Remote Settings"))
-            assertTrue(post("/api/pairing", origin = "http://example.test").startsWith("HTTP/1.1 403"))
-            val (session, code) = challenge()
-            val (otherSession, otherCode) = challenge()
-            assertNotEquals(code, otherCode)
-            assertTrue(post("/api/session", "unknown").startsWith("HTTP/1.1 404"))
-            assertTrue(post("/api/session", session).endsWith("""{"received":null}"""))
-            assertTrue(post("/api/popup/save", session).startsWith("HTTP/1.1 401"))
-            assertTrue(post("/api/pairing/confirm", session).startsWith("HTTP/1.1 404"))
-            assertFalse(server.confirmPairing("!"))
-            assertFalse(server.confirmPairing(code + code))
-            assertTrue(server.confirmPairing(code.lowercase()))
-            assertFalse(server.confirmPairing(code))
-            assertTrue(post("/api/session", session).endsWith("""{"received":"$code"}"""))
-            assertTrue(post("/api/session", otherSession).endsWith("""{"received":null}"""))
-            assertTrue(post("/api/popup/save", otherSession).startsWith("HTTP/1.1 401"))
-            assertTrue(post("/api/popup/save", code).startsWith("HTTP/1.1 401"))
-            assertTrue(post("/api/popup/save", session, origin = "http://example.test").startsWith("HTTP/1.1 403"))
-            assertTrue(post("/api/popup/save", session, authority = "example.test").startsWith("HTTP/1.1 403"))
+            assertTrue(post("/api/session", origin = "http://example.test").startsWith("HTTP/1.1 403"))
+            assertTrue(post("/api/popup/save", origin = "http://example.test").startsWith("HTTP/1.1 403"))
+            assertTrue(post("/api/popup/save", authority = "example.test").startsWith("HTTP/1.1 403"))
             assertTrue(exchange("POST /api/popup/save HTTP/1.1\r\nHost: $host\r\nHost: $host\r\n\r\n").startsWith("HTTP/1.1 400"))
-            assertTrue(post("/api/popup/save", session).endsWith("Saved"))
+            assertTrue(post("/api/popup/save").endsWith("Saved"))
             assertEquals(listOf("{}"), synchronized(requests) { requests.toList() })
+
+            assertFalse(server.sendText("missing", "Disconnected"))
+            val first = connect()
+            assertTrue(server.sendText(first, "你好😀\n"))
+            val pending = post("/api/input", first)
+            assertTrue(pending.endsWith("""{"receiving":true,"events":[{"id":1,"text":"你好😀\u000a"}]}"""))
+            assertEquals(pending, post("/api/input", first))
+            assertTrue(post("/api/input", first, 1).endsWith("""{"receiving":true,"events":[]}"""))
+            val second = connect()
+            assertNotEquals(first, second)
+            assertEquals(listOf(first, second), server.browsers.map { it.id })
+            assertTrue(post("/api/input", second).endsWith("""{"receiving":true,"events":[]}"""))
+            assertTrue(server.sendText(second, "Second browser only"))
+            assertTrue(post("/api/input", second).contains("Second browser only"))
+            assertTrue(post("/api/input", first).endsWith("""{"receiving":true,"events":[]}"""))
+            assertTrue(server.sendText(first, "First browser only"))
+            assertTrue(post("/api/input", first).contains("First browser only"))
+            assertFalse(post("/api/input", second).contains("First browser only"))
+            assertTrue(post("/api/disconnect", first).startsWith("HTTP/1.1 200"))
+            assertFalse(server.sendText(first, "Disconnected"))
+            assertEquals(listOf(second), server.browsers.map { it.id })
         }
     }
 }

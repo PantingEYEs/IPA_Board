@@ -8,16 +8,18 @@
   <script src="/editor.js" defer></script>
 </head>
 <body>
-  <header><span>IPA Board</span><h1>Remote Settings</h1><span id="connection">Pairing required</span></header>
+  <header><span>IPA Board</span><h1>Remote Settings</h1><span id="connection">Connecting…</span></header>
   <main>
     <p id="message" role="status" aria-live="polite"></p>
-    <section id="pair" class="card" aria-labelledby="pair-title">
-      <h2 id="pair-title">Pair with IPA Board</h2>
-      <p>Type this character on your phone’s Remote screen, then tap Confirm.</p>
-      <output id="code" aria-label="Pairing character">…</output>
-      <button id="retry-pair" class="primary" type="button" hidden>Get a new code</button>
-    </section>
+    <button id="retry-connection" class="primary" type="button" hidden>Reconnect</button>
     <div id="editor" hidden>
+      <section class="card remote-input" aria-labelledby="remote-input-title">
+        <div class="line top">
+          <h2 id="remote-input-title">Remote text</h2>
+          <span id="input-status" role="status"></span>
+        </div>
+        <textarea id="remote-text" rows="3" aria-labelledby="remote-input-title" placeholder="Type on your phone to enter text here"></textarea>
+      </section>
       <section class="card" aria-labelledby="popup-title">
         <h2 id="popup-title" class="top">Popup Multifunctional Actions</h2>
         <div class="line top">

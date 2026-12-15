@@ -4,6 +4,7 @@ const ui = Object.fromEntries(Array.from(document.querySelectorAll("[id]"), node
 const canvas = ui.canvas;
 const drawing = canvas.getContext("2d");
 let session = "";
+let receivedThrough = 0;
 let page = null;
 let pageId = "";
 let key = null;
@@ -24,7 +25,7 @@ async function api(path, data = {}) {
   try {
     const response = await fetch("/api/" + path, {
       method: "POST",
-      headers: {"Content-Type": "application/json", "X-IPA-Session": session},
+      headers: {"Content-Type": "application/json", "X-IPA-Session": session, "X-IPA-After": String(receivedThrough)},
       body: JSON.stringify(data),
       cache: "no-store",
       signal: controller.signal
@@ -284,32 +285,50 @@ async function openPage(id, restoreKey = false) {
   }
 }
 
-async function pairBrowser() {
-  ui["retry-pair"].hidden = true;
-  ui.code.textContent = "…";
+async function connectBrowser() {
+  ui["retry-connection"].hidden = true;
   message("");
   try {
-    const pairing = await api("pairing");
-    session = pairing.session;
-    ui.code.textContent = pairing.code;
-    let status;
-    do {
-      await new Promise(resolve => setTimeout(resolve, 650));
-      status = await api("session");
-    } while (status.received === null);
-    ui.pair.hidden = true;
+    const connection = await api("session");
+    session = connection.session;
+    receivedThrough = 0;
     ui.editor.hidden = false;
-    ui.connection.textContent = `Connected · Received ${status.received}`;
+    ui.connection.textContent = `Connected · Browser ${connection.browser}`;
+    pollRemoteInput(session);
     await loadPopupPages();
   } catch (error) {
     session = "";
-    ui.code.textContent = "…";
+    ui.connection.textContent = "Disconnected";
     message(error.message, true);
-    ui["retry-pair"].hidden = false;
+    ui["retry-connection"].hidden = false;
   }
 }
 
-ui["retry-pair"].onclick = pairBrowser;
+async function pollRemoteInput(activeSession) {
+  if (session !== activeSession) return;
+  try {
+    const result = await api("input");
+    if (session !== activeSession) return;
+    if (!result.receiving) {
+      ui["input-status"].textContent = "Input receiver disconnected";
+      ui["retry-connection"].hidden = false;
+      return;
+    }
+    ui["input-status"].textContent = "Ready for phone input";
+    const target = ui["remote-text"];
+    for (const event of result.events) {
+      if (event.id <= receivedThrough) continue;
+      target.setRangeText(event.text, target.selectionStart, target.selectionEnd, "end");
+      target.dispatchEvent(new InputEvent("input", {bubbles: true, data: event.text, inputType: "insertText"}));
+      receivedThrough = event.id;
+    }
+  } catch (_) {
+    ui["input-status"].textContent = "Waiting for phone…";
+  }
+  setTimeout(() => pollRemoteInput(activeSession), 300);
+}
+
+ui["retry-connection"].onclick = connectBrowser;
 
 async function loadPopupPages() {
   if (busy) return;
@@ -361,4 +380,12 @@ ui.save.onclick = async () => {
 window.addEventListener("beforeunload", event => {
   if (dirty()) { event.preventDefault(); event.returnValue = ""; }
 });
-pairBrowser();
+window.addEventListener("pagehide", () => {
+  if (!session) return;
+  fetch("/api/disconnect", {
+    method: "POST", keepalive: true, body: "{}",
+    headers: {"Content-Type": "application/json", "X-IPA-Session": session}
+  }).catch(() => {});
+});
+window.addEventListener("pageshow", event => { if (event.persisted) connectBrowser(); });
+connectBrowser();

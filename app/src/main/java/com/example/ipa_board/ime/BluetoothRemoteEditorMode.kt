@@ -7,7 +7,7 @@ class BluetoothRemoteEditorMode {
     fun enter(editorPackage: String?, ownPackage: String, options: String?,
               mode: RemoteKeyboardMode): RemoteKeyboardMode.Result? {
         if (editorPackage != ownPackage || options?.startsWith(PREFIX) != true) return null
-        val session = options.removePrefix(PREFIX)
+        val session = options.removePrefix(PREFIX).substringBefore(',')
         if (session.isBlank() || session.length > 128 || !enteredSessions.add(session)) return null
         // Reopening the input connection must not re-disable manually enabled engines or
         // re-enter the mode after the user explicitly restores it on this screen.
