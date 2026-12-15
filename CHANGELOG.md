@@ -4,6 +4,8 @@
 
 Android `versionName = 0.0.4-dev`、`versionCode = 4`；范围见 [开发计划](docs/0.0.4-development-plan.md)。
 
+- [PR #81](https://github.com/PantingEYEs/IPA_Board/pull/81) 修复 Mozc 长音输入（合并提交 `d3abf54`）。混合分段开启或关闭时，均可用现有 ASCII 连字符输入 `ko-hi-` 并选词上屏 `コーヒー`。53 项 API 35 ARM64 模拟器专项通过，维护者验收通过，[#66](https://github.com/PantingEYEs/IPA_Board/issues/66) 已关闭。
+
 - [PR #80](https://github.com/PantingEYEs/IPA_Board/pull/80) 新增 **LAN Layout Editor** 原型（合并提交 `d279e5a`）。在 IPA Board 设置中开启临时共享后，电脑或 iPad 可在同一受信任的私有 Wi-Fi 内使用浏览器编辑 Popup item 的坐标、尺寸与对齐，保存到对应键盘页。会话使用配对码和未加密的 HTTP。
 - Debug 构建、lint 和 316 项 JVM 测试通过。已用 Chrome 经本机回环验证配对、编辑和保存请求。手机到电脑或 iPad 的实机联网及配置写回仍待验证，Wi-Fi 远程按键传输延后处理，[#75](https://github.com/PantingEYEs/IPA_Board/issues/75) 保持开放。
 
