@@ -409,8 +409,8 @@ class IpaBoardService : InputMethodService() {
         val density = resources.displayMetrics.density
         val availableDp = (resources.displayMetrics.heightPixels / density - 180).toInt().coerceAtLeast(100)
         val appearance = PageGroupManager.active(this).appearance
-        val height = (appearance.heightDp.coerceIn(100, availableDp) * density).toInt()
-        view.setKeyboardHeight(height)
+        val height = view.configureKeyboardHeight((appearance.heightDp * density).toInt(),
+            (100 * density).toInt()..(availableDp * density).toInt())
         view.setCalculatorEnabled(calculatorEnabled())
         view.setModifiers(inputController.shiftState, inputController.ctrlEnabled)
         view.showPointerLocation = appearance.showPointerLocation
@@ -437,6 +437,7 @@ class IpaBoardService : InputMethodService() {
             onKeyQuickSwipeItemClick = { _, _, slot, item -> handleLongPressItem(slot, item) },
             onKeyLongItemClick = { _, _, slot, item -> handleLongPressItem(slot, item) },
             onKeyLongClick = { _, _, slot -> handleLongPress(slot) }) { _, _, slot -> handleKey(slot) }
+        view.onKeyboardHeightChanged = { KeyboardRenderer.resizeRows(view.keyboardHost, layout, it) }
     }
 
     private fun handleLongPressItem(slot: KeySlot, item: LongPressItem) {
@@ -666,7 +667,7 @@ class IpaBoardService : InputMethodService() {
         val statusView = KaomojiStatusView(this, panelView) { title ->
             showKaomojiFilterPopup(panelView, view.statusContainer, title)
         }
-        view.setStatusCustomView(statusView)
+        view.setStatusCustomView(statusView, statusView.tvTitle)
         view.onStatusClick = {
             showKaomojiFilterPopup(panelView, view.statusContainer, statusView.tvTitle)
         }

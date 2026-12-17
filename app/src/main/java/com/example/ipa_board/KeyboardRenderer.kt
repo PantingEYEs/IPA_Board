@@ -201,11 +201,26 @@ object KeyboardRenderer {
                 SplitRow(context, row, renderKey, { width -> splitRow(width, rowIndex) },
                     { width -> width / referenceWidth })
             } else LinearLayout(context).apply { addOrdinaryKeys(row, renderKey) }
-            val rowHeight = if (totalWeight > 0) (row.heightWeight / totalWeight * heightPx).toInt()
-                else ViewGroup.LayoutParams.WRAP_CONTENT
-            container.addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, rowHeight))
+            container.addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                rowHeight(row.heightWeight, totalWeight, heightPx)))
         }
     }
+
+    internal fun resizeRows(container: ViewGroup, layout: KeyboardLayout, heightPx: Int) {
+        val totalWeight = layout.rows.sumOf { it.heightWeight.toDouble() }.toFloat()
+        layout.rows.forEachIndexed { index, row ->
+            val child = container.getChildAt(index)
+            val params = child.layoutParams
+            val height = rowHeight(row.heightWeight, totalWeight, heightPx)
+            if (params.height != height) {
+                params.height = height
+                child.layoutParams = params
+            }
+        }
+    }
+
+    private fun rowHeight(weight: Float, totalWeight: Float, heightPx: Int): Int =
+        if (totalWeight > 0) (weight / totalWeight * heightPx).toInt() else ViewGroup.LayoutParams.WRAP_CONTENT
 
     private fun LinearLayout.addOrdinaryKeys(row: RowLayout, makeKey: (Int) -> View) {
         row.slots.forEachIndexed { column, slot ->
