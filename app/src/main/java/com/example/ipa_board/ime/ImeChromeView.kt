@@ -114,6 +114,22 @@ class ImeChromeView(
     val statusContainer = multifunctionBar.statusContainer
     val status = multifunctionBar.status
     private var customStatusView: View? = null
+    private var statusTitle = status
+    private val statusBounds = Rect()
+    private val statusLocation = IntArray(2)
+    private var trackingStatusTouch = false
+    private var pendingStatusClick: (() -> Unit)? = null
+    private var configuredKeyboardHeight = dp(210)
+    private var keyboardHeightBounds = 1..Int.MAX_VALUE
+    private var temporaryKeyboardHeight: Int? = null
+    internal var onKeyboardHeightChanged: (Int) -> Unit = {}
+    private val statusHeightGesture = StatusHeightGesture(context, { body.layoutParams.height }, ::resizeKeyboard) {
+        val click = pendingStatusClick
+        pendingStatusClick = null
+        if (inputViewActive && statusTitle.isShown && statusTitle.isEnabled && statusTitle.isClickable) {
+            click?.invoke()
+        }
+    }
     var onStatusClick: (() -> Unit)? = null
         set(value) {
             field = value
@@ -171,7 +187,52 @@ class ImeChromeView(
     }
 
     fun setKeyboardHeight(px: Int) {
-        body.layoutParams = LayoutParams(-1, px)
+        if (body.layoutParams.height != px) {
+            body.layoutParams = LayoutParams(-1, px)
+        }
+    }
+
+    internal fun configureKeyboardHeight(configured: Int, bounds: IntRange): Int {
+        keyboardHeightBounds = bounds
+        configuredKeyboardHeight = configured.coerceIn(bounds)
+        temporaryKeyboardHeight = temporaryKeyboardHeight?.coerceIn(bounds)
+        val height = temporaryKeyboardHeight ?: configuredKeyboardHeight
+        setKeyboardHeight(height)
+        return height
+    }
+
+    private fun resizeKeyboard(height: Int?) {
+        temporaryKeyboardHeight = height?.coerceIn(keyboardHeightBounds)
+        val next = temporaryKeyboardHeight ?: configuredKeyboardHeight
+        if (body.layoutParams.height == next) return
+        setKeyboardHeight(next)
+        onKeyboardHeightChanged(next)
+    }
+
+    private fun handleStatusTouch(event: MotionEvent): Boolean {
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) {
+            trackingStatusTouch = false
+            if (inputViewActive && statusTitle.isShown && statusTitle.getLocalVisibleRect(statusBounds)) {
+                statusTitle.getLocationOnScreen(statusLocation)
+                statusBounds.offset(statusLocation[0], statusLocation[1])
+                trackingStatusTouch = event.rawX >= statusBounds.left && event.rawX < statusBounds.right &&
+                    event.rawY >= statusBounds.top && event.rawY < statusBounds.bottom
+            }
+            if (trackingStatusTouch) {
+                // Keep the tapped Quick Paste item even if the displayed action changes during the delay.
+                pendingStatusClick = if (statusTitle === status) onStatusClick else { { statusTitle.performClick() } }
+            }
+        }
+        if (!trackingStatusTouch) return false
+        statusHeightGesture.touch(event)
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) trackingStatusTouch = false
+        return true
+    }
+
+    private fun cancelStatusGesture() {
+        pendingStatusClick = null
+        statusHeightGesture.cancel()
     }
 
     internal fun setSplitLayout(config: SplitLayoutConfig) {
@@ -234,13 +295,18 @@ class ImeChromeView(
 
     /** InputMethodService can retain this view after hiding its window. */
     fun setInputViewActive(active: Boolean) {
-        if (!active) cancelSplitBlankAreaGesture()
+        if (!active) {
+            cancelSplitBlankAreaGesture()
+            cancelStatusGesture()
+            resizeKeyboard(null)
+        }
         inputViewActive = active
         updatePreeditVisibility()
     }
 
     override fun onDetachedFromWindow() {
         cancelSplitBlankAreaGesture()
+        cancelStatusGesture()
         dismissPreedit()
         super.onDetachedFromWindow()
     }
@@ -255,7 +321,9 @@ class ImeChromeView(
 
 
 
-    fun setStatusCustomView(view: View?) {
+    fun setStatusCustomView(view: View?, title: TextView = status) {
+        cancelStatusGesture()
+        statusTitle = title
         customStatusView = view
         statusContainer.removeAllViews()
         if (view != null) {
@@ -623,7 +691,7 @@ class ImeChromeView(
             }
             invalidate()
         }
-        return super.dispatchTouchEvent(ev)
+        return handleStatusTouch(ev) || super.dispatchTouchEvent(ev)
     }
 
     override fun onTouchEvent(event: android.view.MotionEvent): Boolean {

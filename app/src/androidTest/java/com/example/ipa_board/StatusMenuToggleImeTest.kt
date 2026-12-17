@@ -11,6 +11,7 @@ import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.InputMethodManager
@@ -45,6 +46,56 @@ class StatusMenuToggleImeTest {
     private val ui = instrumentation.uiAutomation
     private val driver = ImeTestDriver()
     private val context get() = instrumentation.targetContext
+
+    @Test fun statusDragChangesHeightUntilDoubleTapResetOrKeyboardReopen() = withKeyboard { fixture ->
+        val density = context.resources.displayMetrics.density
+        val configuredHeight = (200 * density).toInt()
+        val delta = (44 * density).toInt()
+        val editor = editorState(fixture)
+        awaitHeight(configuredHeight)
+
+        resizeStatus(-delta) { awaitHeightMatching("taller while dragging up") { it > configuredHeight } }
+        awaitHeight(configuredHeight + delta)
+        resizeStatus(2 * delta) { awaitHeightMatching("shorter while dragging down") { it < configuredHeight } }
+        awaitHeight(configuredHeight - delta)
+        assertEditorUnchanged(fixture, editor)
+        assertEquals(200, main { PageGroupManager.active(context).appearance.heightDp })
+
+        resizeStatus()
+        awaitHeight(configuredHeight)
+        resizeStatus(-delta)
+        awaitHeight(configuredHeight + delta)
+        fixture.editor.onActivity {
+            it.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(it.editor.windowToken, 0)
+        }
+        await("The IME window must be hidden before reopening") {
+            WindowInspector.getGlobalWindowViews().asSequence().flatMap(::views).filterIsInstance<ImeChromeView>()
+                .none { it.isShown && it.windowVisibility == View.VISIBLE }
+        }
+        driver.awaitKeyboard(fixture.editor) { it.contentDescription?.toString() == "Row 1, key 1: aβ" }
+        awaitHeight(configuredHeight)
+        assertEquals(200, main { PageGroupManager.active(context).appearance.heightDp })
+    }
+
+    @Test fun resizingAndResettingDoNotOpenTheStatusMenu() = withKeyboard { fixture ->
+        openPanel(KeyAction.PAGES, ImeChromeView.Panel.PAGES)
+        val marker = main { PageGroupManager.label(context, PageGroupManager.state(context).groups.single { it.id == fixture.secondGroup }) }
+        val editor = editorState(fixture)
+        val configuredHeight = main { chrome().keyboardHost.height }
+        val delta = (40 * context.resources.displayMetrics.density).toInt()
+        resizeStatus(-delta)
+        awaitHeight(configuredHeight + delta)
+        resizeStatus()
+        awaitHeight(configuredHeight)
+        SystemClock.sleep(ViewConfiguration.getDoubleTapTimeout().toLong())
+        assertTrue(main { menuRoots(marker).isEmpty() })
+        assertEditorUnchanged(fixture, editor)
+        tap { chrome().status }
+        awaitMenu(marker, true)
+        tap { chrome().status }
+        awaitMenu(marker, false)
+        assertEditorUnchanged(fixture, editor)
+    }
 
     @Test fun emojiTitleTouchPreservesCategoryScrollAndEditorWhileToggling() = withKeyboard { fixture ->
         openPanel(KeyAction.EMOJI, ImeChromeView.Panel.EMOJI)
@@ -261,15 +312,43 @@ class StatusMenuToggleImeTest {
         instrumentation.waitForIdleSync()
     }
 
-    /** Each accepted gesture is injected once; in particular UP is never retried after dismissal. */
-    private fun tap(target: () -> View) {
+    private fun awaitHeight(height: Int) = awaitHeightMatching("${height}px") { it == height }
+
+    private fun awaitHeightMatching(description: String, matches: (Int) -> Boolean) {
+        fun heights() = main {
+            val keys = chrome().keyboardHost
+            listOf(keys.height, keys.getChildAt(0)?.height, keys.getChildAt(0)?.layoutParams?.height)
+        }
+        val deadline = SystemClock.uptimeMillis() + 5_000L
+        var actual: List<Int?>
+        do {
+            actual = heights()
+            if (actual.first()?.let(matches) == true && actual.distinct().size == 1) return
+            SystemClock.sleep(40L)
+        } while (SystemClock.uptimeMillis() < deadline)
+        fail("Keyboard host, measured row, and requested row should agree and be $description. Measured $actual")
+    }
+
+    private fun resizeStatus(verticalDelta: Int = 0, onMove: () -> Unit = {}) {
+        val bounds = stableTouchBounds { chrome().status }
+        touch(bounds)
+        SystemClock.sleep(75L)
+        touch(bounds, verticalDelta, onMove)
+    }
+
+    private fun tap(target: () -> View?) {
+        touch(stableTouchBounds(target))
+        instrumentation.waitForIdleSync()
+    }
+
+    private fun stableTouchBounds(target: () -> View?): Rect {
         val deadline = SystemClock.uptimeMillis() + 5_000L
         var previous: Rect? = null
         var stableSince = 0L
         var bounds: Rect? = null
         while (SystemClock.uptimeMillis() < deadline) {
             val next = main {
-                val view = target()
+                val view = target() ?: return@main null
                 val visible = Rect()
                 if (!view.isShown || !view.isAttachedToWindow || !view.getLocalVisibleRect(visible) || visible.isEmpty) null
                 else {
@@ -285,11 +364,16 @@ class StatusMenuToggleImeTest {
             if (next != previous) { previous = next; stableSince = now }
             SystemClock.sleep(40L)
         }
-        val rect = requireNotNull(bounds) { "Owned menu target did not reach stable screen bounds: $previous" }
+        return requireNotNull(bounds) { "Owned menu target did not reach stable screen bounds: $previous" }
+    }
+
+    /** Each accepted gesture is injected once; in particular UP is never retried after dismissal. */
+    private fun touch(rect: Rect, verticalDelta: Int = 0, onMove: () -> Unit = {}) {
         val down = SystemClock.uptimeMillis()
         var ended = false
+        var y = rect.exactCenterY()
         fun inject(action: Int, required: Boolean = true) {
-            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, rect.exactCenterX(), rect.exactCenterY(), 0)
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, rect.exactCenterX(), y, 0)
                 .apply { source = InputDevice.SOURCE_TOUCHSCREEN }
             try {
                 val accepted = ui.injectInputEvent(event, true)
@@ -298,10 +382,14 @@ class StatusMenuToggleImeTest {
         }
         try {
             inject(MotionEvent.ACTION_DOWN)
+            if (verticalDelta != 0) {
+                y += verticalDelta
+                inject(MotionEvent.ACTION_MOVE)
+                onMove()
+            }
             inject(MotionEvent.ACTION_UP)
             ended = true
         } finally { if (!ended) runCatching { inject(MotionEvent.ACTION_CANCEL, false) } }
-        instrumentation.waitForIdleSync()
     }
 
     // WindowInspector exposes only this process's windows; all view access is on the main thread.
@@ -318,8 +406,9 @@ class StatusMenuToggleImeTest {
         root.isShown && root.isAttachedToWindow && views(root).none { it is ImeChromeView } &&
             views(root).any { it is TextView && it.isShown && it.text.toString() == marker }
     }
-    private fun menuText(marker: String, text: String): View = views(menuRoots(marker).single())
-        .filterIsInstance<TextView>().single { it.isShown && it.text.toString() == text }.also {
+    private fun menuText(marker: String, text: String): View? = menuRoots(marker).singleOrNull()
+        ?.let { root -> views(root).filterIsInstance<TextView>().singleOrNull { it.isShown && it.text.toString() == text } }
+        ?.also {
             // Scroll only the owned popup's ancestors, then tap() waits for stable visible bounds.
             it.requestRectangleOnScreen(Rect(0, 0, it.width, it.height), true)
         }
