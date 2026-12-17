@@ -4,6 +4,8 @@
 
 Android `versionName = 0.0.4-dev`、`versionCode = 4`；范围见 [开发计划](docs/0.0.4-development-plan.md)。
 
+- [PR #84](https://github.com/PantingEYEs/IPA_Board/pull/84) 新增状态区双击拖拽，临时调整本次会话的键盘高度（合并提交 `846a212`）。第二次按住时上拖增高、下拖降低。双击后松手或关闭键盘再打开可恢复设置高度。单击仍执行原有操作，等系统确认单击后触发。320 项 JVM 测试、88 项工具测试和 Lint 通过。API 35 ARM64 模拟器专项 5/5 通过，应用状态已恢复并删除备份。[#71](https://github.com/PantingEYEs/IPA_Board/issues/71) 已关闭。
+
 - [PR #83](https://github.com/PantingEYEs/IPA_Board/pull/83) 将浏览器配置与蓝牙键盘整合到 **Remote**（合并提交 `358b15b`）。Wi-Fi 共享提供地址复制，优先使用端口 54753，浏览器可在同一私有 Wi-Fi 内直接连接。只有一个目标时默认开启 **Send immediately**，多个目标时从列表选择接收端并按回车发送草稿。修复蓝牙首次连接时即时输入未生效的问题。
 - Wi-Fi 将 Unicode 文本直接送入网页中鼠标选中的字段，退格、删除及光标键与蓝牙共用按键编码。切换字段时丢弃前一字段尚未处理的输入，移除独立的 8 秒发送限制。320 项 JVM 测试、离线构建、Lint、Chrome 回环和 44 项受保护的 API 35 ARM64 模拟器专项通过，应用状态已恢复并删除备份。最终实机 Wi-Fi 复验及系统级 Wi-Fi 输入仍由 [#75](https://github.com/PantingEYEs/IPA_Board/issues/75) 跟进，整体进度见 [#4](https://github.com/PantingEYEs/IPA_Board/issues/4)。
 
