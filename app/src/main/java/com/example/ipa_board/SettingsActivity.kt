@@ -1,10 +1,17 @@
 package com.example.ipa_board
 
 import android.app.Activity
+import android.app.ActivityManager
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.View
 import android.widget.TextView
+import android.widget.Toast
 import kotlin.math.ceil
 import com.example.ipa_board.kaomoji.KaomojiManagerActivity
 
@@ -92,5 +99,35 @@ class SettingsActivity : Activity() {
         findViewById<View>(R.id.btn_entry_remote).setOnClickListener {
             startActivity(Intent(this, com.example.ipa_board.bluetooth.BluetoothKeyboardActivity::class.java))
         }
+        findViewById<View>(R.id.btn_background_settings).setOnClickListener {
+            try {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(this, R.string.background_settings_unavailable, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val restricted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            getSystemService(ActivityManager::class.java)?.isBackgroundRestricted == true
+        showBackgroundRestriction(restricted, hasSamsungChinaSmartManager())
+    }
+
+    internal fun hasSamsungChinaSmartManager(): Boolean {
+        if (!Build.MANUFACTURER.equals("samsung", ignoreCase = true)) return false
+        return try {
+            packageManager.getApplicationInfo("com.samsung.android.sm_cn", 0).enabled
+        } catch (_: PackageManager.NameNotFoundException) {
+            false
+        }
+    }
+
+    internal fun showBackgroundRestriction(restricted: Boolean, samsungAutoRun: Boolean) {
+        findViewById<View>(R.id.background_restriction_notice).visibility =
+            if (restricted || samsungAutoRun) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.background_restriction_text).visibility = if (restricted) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.samsung_auto_run_notice).visibility = if (samsungAutoRun) View.VISIBLE else View.GONE
     }
 }

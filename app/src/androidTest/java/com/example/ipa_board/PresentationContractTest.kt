@@ -1,8 +1,14 @@
 package com.example.ipa_board
 
+import android.app.Activity
+import android.app.ActivityManager
+import android.app.Instrumentation
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Color
+import android.os.Build
+import android.provider.Settings
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -39,6 +45,56 @@ import java.util.concurrent.TimeUnit
 import java.util.UUID
 
 class PresentationContractTest {
+    @Test fun backgroundRestrictionNoticeOpensOnlyTheAppsSystemSettings() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        ActivityScenario.launch(SettingsActivity::class.java).use { scenario ->
+            var opened: Intent? = null
+            val monitor = object : Instrumentation.ActivityMonitor() {
+                override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult {
+                    opened = Intent(intent)
+                    return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+                }
+            }
+            instrumentation.addMonitor(monitor)
+            try {
+                scenario.onActivity { activity ->
+                    val notice = activity.findViewById<View>(R.id.background_restriction_notice)
+                    val backgroundText = activity.findViewById<View>(R.id.background_restriction_text)
+                    val samsungNotice = activity.findViewById<View>(R.id.samsung_auto_run_notice)
+                    val restricted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                        activity.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted == true
+                    assertEquals(if (restricted || activity.hasSamsungChinaSmartManager()) View.VISIBLE else View.GONE, notice.visibility)
+                    assertEquals(if (restricted) View.VISIBLE else View.GONE, backgroundText.visibility)
+                    assertEquals(if (activity.hasSamsungChinaSmartManager()) View.VISIBLE else View.GONE, samsungNotice.visibility)
+                    activity.showBackgroundRestriction(true, false)
+                    assertEquals(View.VISIBLE, notice.visibility)
+                    assertEquals(View.VISIBLE, backgroundText.visibility)
+                    assertEquals(View.GONE, samsungNotice.visibility)
+                    assertTrue(activity.findViewById<Button>(R.id.btn_background_settings).performClick())
+                    assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, opened?.action)
+                    assertEquals("package:${activity.packageName}", opened?.dataString)
+                    activity.showBackgroundRestriction(false, true)
+                    assertEquals(View.VISIBLE, notice.visibility)
+                    assertEquals(View.GONE, backgroundText.visibility)
+                    assertEquals(View.VISIBLE, samsungNotice.visibility)
+                    assertTrue(activity.findViewById<Button>(R.id.btn_background_settings).performClick())
+                    assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, opened?.action)
+                    assertEquals("package:${activity.packageName}", opened?.dataString)
+                    activity.showBackgroundRestriction(true, true)
+                    assertEquals(View.VISIBLE, notice.visibility)
+                    assertEquals(View.VISIBLE, backgroundText.visibility)
+                    assertEquals(View.VISIBLE, samsungNotice.visibility)
+                    activity.showBackgroundRestriction(false, false)
+                    assertEquals(View.GONE, notice.visibility)
+                    assertEquals(View.GONE, backgroundText.visibility)
+                    assertEquals(View.GONE, samsungNotice.visibility)
+                }
+            } finally {
+                instrumentation.removeMonitor(monitor)
+            }
+        }
+    }
+
     @Test fun longPressSliderPersistsUserChangesAcrossRecreationAndPageGroups() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val preferences = context.getSharedPreferences(SettingsConstants.PREFS_NAME, Context.MODE_PRIVATE)
