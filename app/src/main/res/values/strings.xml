@@ -1,5 +1,9 @@
 <resources>
     <string name="app_name">IPA Board</string>
+    <string name="background_restriction_notice">Background activity is restricted. The system may stop IPA Board and switch to another keyboard. Allow background activity and, where available, automatic startup in system settings.</string>
+    <string name="background_settings_open">Open app settings</string>
+    <string name="background_settings_unavailable">Open Android Settings, find IPA Board, and check its battery and background activity settings.</string>
+    <string name="samsung_auto_run_notice">If Samsung Keyboard takes over after the screen turns off, check Power saving. With “Limit apps and Home screen” (限制应用程序和主屏幕) enabled, try adding IPA Board to the power-saving Home screen, then select IPA Board as your default keyboard again.</string>
     <string name="key_type">Key type</string>
     <string name="key_text_hint">Enter symbols or text; leave empty to unassign</string>
     <string name="key_edit_message">Choose text or a function. Changes apply when saved.</string>

@@ -32,6 +32,43 @@
             android:layout_marginBottom="56dp" />
 
         <LinearLayout
+            android:id="@+id/background_restriction_notice"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="20dp"
+            android:layout_marginEnd="20dp"
+            android:layout_marginBottom="12dp"
+            android:orientation="vertical"
+            android:padding="12dp"
+            android:background="@color/management_surface"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/background_restriction_text"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/background_restriction_notice"
+                android:textSize="@dimen/management_caption_size"
+                android:textColor="@color/management_text" />
+
+            <TextView
+                android:id="@+id/samsung_auto_run_notice"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/samsung_auto_run_notice"
+                android:textSize="@dimen/management_caption_size"
+                android:textColor="@color/management_text"
+                android:visibility="gone" />
+
+            <Button
+                android:id="@+id/btn_background_settings"
+                style="@style/ManagementButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/background_settings_open" />
+        </LinearLayout>
+
+        <LinearLayout
             android:id="@+id/btn_entry_keyboard_page"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

@@ -89,6 +89,22 @@ def private_directory(path: Path) -> Path:
 def backup_root() -> Path:
     return Path(tempfile.gettempdir()) / f"ipa-board-regression-{os.getuid()}"
 
+def pending_snapshots(parent: Path) -> list[dict]:
+    pending = []
+    for location in sorted(parent.glob("snapshot-*")):
+        try:
+            value = json.loads((location / "manifest.json").read_text())
+            if not isinstance(value, dict) or not isinstance(value.get("device"), dict):
+                raise ValueError("Invalid snapshot manifest")
+            phase = value.get("phase")
+            serial = value["device"].get("serial")
+        except FileNotFoundError:
+            phase, serial = "manifest_missing", None
+        except (OSError, ValueError):
+            phase, serial = "manifest_invalid", None
+        pending.append({"path": str(location), "phase": phase, "serial": serial})
+    return pending
+
 
 @contextlib.contextmanager
 def backup_lock(parent: Path):
@@ -1138,12 +1154,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.action == "pending":
-            pending = []
-            if backup_root().exists():
-                for path in sorted(backup_root().glob("snapshot-*/manifest.json")):
-                    value = json.loads(path.read_text())
-                    pending.append({"path": str(path.parent), "phase": value.get("phase"), "serial": value.get("device", {}).get("serial")})
-            print(json.dumps(pending, indent=2))
+            print(json.dumps(pending_snapshots(backup_root()), indent=2))
             return 0
         if args.action in ("list", "validate", "run"):
             suites = load_suites(args.manifest)
@@ -1185,8 +1196,8 @@ def main(argv=None) -> int:
         for apk, package in zip(apks, PACKAGES):
             validate_apk(apk, package, sdk)
         with backup_lock(backup_root()):
-            if list(backup_root().glob("snapshot-*/manifest.json")):
-                raise RegressionError("An unfinished backup exists; run `pending` and restore it before new regression")
+            if pending_snapshots(backup_root()):
+                raise RegressionError("An unfinished backup exists; run `pending` and resolve it before new regression")
             classes = [] if args.ime_observation is not None else suites[args.suite]
             suite = "ime-observation" if args.ime_observation is not None else args.suite
             report = run_suite(device, classes, suite, apks, backup_root(), args.timeout,

@@ -445,6 +445,23 @@ class TransactionTest(unittest.TestCase):
         with self.assertRaises(reg.RegressionError):
             reg.private_directory(unsafe)
 
+    def test_pending_reports_snapshot_directories_even_when_manifest_is_missing(self):
+        parent = self.root / "backups"
+        missing = parent / "snapshot-missing"
+        invalid = parent / "snapshot-invalid"
+        complete = parent / "snapshot-complete"
+        for path in (missing, invalid, complete):
+            path.mkdir(parents=True)
+        (invalid / "manifest.json").write_text("{")
+        (complete / "manifest.json").write_text(json.dumps({
+            "phase": "testing", "device": {"serial": "host-fixture"}
+        }))
+        self.assertEqual(reg.pending_snapshots(parent), [
+            {"path": str(complete), "phase": "testing", "serial": "host-fixture"},
+            {"path": str(invalid), "phase": "manifest_invalid", "serial": None},
+            {"path": str(missing), "phase": "manifest_missing", "serial": None},
+        ])
+
     def test_restore_failure_retains_recovery_journal_and_backup(self):
         device = FakeDevice()
         device.failed_restore = True
