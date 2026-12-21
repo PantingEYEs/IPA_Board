@@ -4,6 +4,9 @@
 
 Android `versionName = 0.0.4-dev`、`versionCode = 4`；范围见 [开发计划](docs/0.0.4-development-plan.md)。
 
+- [PR #85](https://github.com/PantingEYEs/IPA_Board/pull/85) 在设置首页增加 Android 后台限制提示和系统应用详情入口。检测到三星国行智能管理器时，提示在开启“限制应用程序和主屏幕”的情况下尝试将 IPA Board 添加到省电主屏幕，再重新选择默认输入法。国行测试机在此操作后已跨过熄屏和后续省电策略检查，持续观察超过两小时。[#78](https://github.com/PantingEYEs/IPA_Board/issues/78) 继续跟踪重启和长期效果，详见[调查记录](docs/diagnostics.md)。
+- 回归工具现在能识别清单缺失或损坏的快照目录，阻止在同一备份目录中启动新回归。API 35 ARM64 模拟器设置页专项 9/9 通过，已校验恢复并删除模拟器备份。
+
 - [PR #84](https://github.com/PantingEYEs/IPA_Board/pull/84) 新增状态区双击拖拽，临时调整本次会话的键盘高度（合并提交 `846a212`）。第二次按住时上拖增高、下拖降低。双击后松手或关闭键盘再打开可恢复设置高度。单击仍执行原有操作，等系统确认单击后触发。320 项 JVM 测试、88 项工具测试和 Lint 通过。API 35 ARM64 模拟器专项 5/5 通过，应用状态已恢复并删除备份。[#71](https://github.com/PantingEYEs/IPA_Board/issues/71) 已关闭。
 
 - [PR #83](https://github.com/PantingEYEs/IPA_Board/pull/83) 将浏览器配置与蓝牙键盘整合到 **Remote**（合并提交 `358b15b`）。Wi-Fi 共享提供地址复制，优先使用端口 54753，浏览器可在同一私有 Wi-Fi 内直接连接。只有一个目标时默认开启 **Send immediately**，多个目标时从列表选择接收端并按回车发送草稿。修复蓝牙首次连接时即时输入未生效的问题。
