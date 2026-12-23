@@ -1,0 +1,40 @@
+<resources>
+    <string name="about_title">About</string>
+    <string name="about_version">Version %1$s</string>
+    <string name="about_version_missing">Version unavailable</string>
+    <string name="about_github">PantingEYEs</string>
+    <string name="about_feedback">Feedback</string>
+    <string name="about_feedback_hint">Choose a release on GitHub to join its discussion.</string>
+    <string name="about_browser_error">Could not open the link. Check your browser settings.</string>
+    <string name="about_project">Project notices</string>
+    <string name="about_project_text">IPA Board is an Android keyboard by PantingEYEs. The project license for 0.0.4 is under review. Third-party components retain their own notices.</string>
+    <string name="about_notices">Third-party notices</string>
+    <string name="about_bundled">These files describe resources bundled with this app. Updates downloaded separately may have different terms.</string>
+    <string name="about_ipa_versions">Bundled engine %1$s · Dictionary %2$s</string>
+    <string name="about_ipa_active">Installed engine %1$s · Dictionary %2$s</string>
+    <string name="about_ipa_missing">Installed versions unavailable</string>
+    <string name="about_expand">%1$s　＋</string>
+    <string name="about_collapse">%1$s　−</string>
+    <string name="about_unavailable">This notice is unavailable. Other notices are still accessible.</string>
+    <string name="about_loading">Loading notice…</string>
+    <string name="about_page">%1$d / %2$d</string>
+    <string name="about_previous">Previous</string>
+    <string name="about_next">Next</string>
+    <style name="AboutSection">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">20dp</item>
+        <item name="android:layout_marginBottom">6dp</item>
+        <item name="android:textColor">@color/management_text</item>
+        <item name="android:textSize">@dimen/management_section_size</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="AboutDetail">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginBottom">8dp</item>
+        <item name="android:textColor">@color/management_text_secondary</item>
+        <item name="android:textSize">@dimen/management_caption_size</item>
+        <item name="android:lineSpacingExtra">3dp</item>
+    </style>
+</resources>

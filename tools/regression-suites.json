@@ -3,6 +3,11 @@
   "package": "com.example.ipa_board",
   "runner": "com.example.ipa_board.RegressionTestRunner",
   "suites": {
+    "about": {
+      "classes": [
+        "com.example.ipa_board.AboutActivityTest"
+      ]
+    },
     "rime-upstream": {
       "classes": [
         "com.example.ipa_board.RimeUpstreamRuntimeTest",
@@ -108,6 +113,7 @@
     },
     "ui": {
       "classes": [
+        "com.example.ipa_board.AboutActivityTest",
         "com.example.ipa_board.BluetoothRemoteInputTest",
         "com.example.ipa_board.BluetoothKeyboardUiTest",
         "com.example.ipa_board.ContextRankingSettingsTest",
@@ -170,6 +176,7 @@
     },
     "full": {
       "classes": [
+        "com.example.ipa_board.AboutActivityTest",
         "com.example.ipa_board.LatinImeUpstreamRuntimeTest",
         "com.example.ipa_board.RimeUpstreamRuntimeTest",
         "com.example.ipa_board.RimeMigrationTest",

@@ -99,6 +99,18 @@
             android:exported="false" />
 
         <activity
+            android:name=".AboutActivity"
+            android:label="@string/about_title"
+            android:theme="@style/Theme.IPA_Board.NoActionBar"
+            android:exported="false" />
+
+        <activity
+            android:name=".AboutNoticeActivity"
+            android:label="@string/about_notices"
+            android:theme="@style/Theme.IPA_Board.NoActionBar"
+            android:exported="false" />
+
+        <activity
             android:name=".SplitSettingsActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:windowSoftInputMode="adjustResize"

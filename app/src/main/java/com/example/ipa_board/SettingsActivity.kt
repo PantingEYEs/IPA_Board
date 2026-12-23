@@ -17,7 +17,7 @@ import com.example.ipa_board.kaomoji.KaomojiManagerActivity
 
 /**
  * Main Activity screen titled "IPA Board Settings".
- * Serves as the primary launcher screen with 7 entries:
+ * Serves as the primary launcher screen with 8 entries:
  * 1. Keyboard
  * 2. Shortcut
  * 3. Emoji
@@ -25,6 +25,7 @@ import com.example.ipa_board.kaomoji.KaomojiManagerActivity
  * 5. Clipboard
  * 6. Engine
  * 7. Remote
+ * 8. About
  */
 class SettingsActivity : Activity() {
 
@@ -40,7 +41,8 @@ class SettingsActivity : Activity() {
             R.id.icon_entry_kaomoji to KeyAction.KAOMOJI.keyLabel,
             R.id.icon_entry_clipboard to KeyAction.CLIPBOARD.keyLabel,
             R.id.icon_entry_engine to "⚙",
-            R.id.icon_entry_remote to "⌁"
+            R.id.icon_entry_remote to "⌁",
+            R.id.icon_entry_about to "ⓘ"
         )
         entrySymbols.forEach { (id, symbol) ->
             // Request text presentation for symbols that also have an emoji variant.
@@ -98,6 +100,9 @@ class SettingsActivity : Activity() {
         }
         findViewById<View>(R.id.btn_entry_remote).setOnClickListener {
             startActivity(Intent(this, com.example.ipa_board.bluetooth.BluetoothKeyboardActivity::class.java))
+        }
+        findViewById<View>(R.id.btn_entry_about).setOnClickListener {
+            startActivity(Intent(this, AboutActivity::class.java))
         }
         findViewById<View>(R.id.btn_background_settings).setOnClickListener {
             try {
