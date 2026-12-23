@@ -66,11 +66,4 @@ internal object TerraTone {
         val query = base + tone + tail
         return query to if (!marked || body[last] == tone) raw else query
     }
-
-    // Avoid splitting unmistakable addresses and absolute paths into Chinese words.
-    private val literal = Regex("""[a-zA-Z][\w+.-]*://\S+|[\w.+-]+@[\w.-]+|(?:[\w-]+\.){2,}[a-zA-Z]{2,}(?:/\S*)?|[\w-]+\.(?i:com|org|net|edu|gov|cn|jp|io)\b(?:/\S*)?|(?<!\w)(?:[a-zA-Z]:\\|[/\\]{2}|/[\w.-]+/)\S+""")
-    fun segments(raw: String, pattern: Regex): Sequence<MatchResult> {
-        val protected = literal.findAll(raw).map { it.range }.toList()
-        return pattern.findAll(raw).filter { match -> protected.none { match.range.first in it } }
-    }
 }

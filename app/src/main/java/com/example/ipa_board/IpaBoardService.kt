@@ -1298,7 +1298,12 @@ class IpaBoardService : InputMethodService() {
                     event.rawY >= visibleBounds.top && event.rawY < visibleBounds.bottom
             }
         }
-        popup.setOnDismissListener { if (menuPopup === popup) menuPopup = null }
+        popup.setOnDismissListener {
+            if (menuPopup === popup) {
+                menuPopup = null
+                engines.cancelToneChoices()
+            }
+        }
         menuPopup = popup
         popup.showAsDropDown(anchor)
     }

@@ -24,7 +24,7 @@ internal object MixedCompositionCandidates {
     }
 
     private fun segments(engine: QueryEngine, raw: String, beforeCursor: String, afterCursor: String) =
-        engine.segments(raw).toList().takeLast(MAX_QUERIED_SEGMENTS).map { match ->
+        engine.segmentPattern.findAll(raw).toList().takeLast(MAX_QUERIED_SEGMENTS).map { match ->
             val start = match.range.first
             val end = match.range.last + 1
             Segment(start, end, engine.query(match.value,

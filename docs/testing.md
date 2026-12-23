@@ -186,8 +186,8 @@ python3 tools/regression.py run --suite terra-pinyin --serial DEVICE_SERIAL --no
 产品合同见[地球拼音说明](terra-pinyin.md)。`RimePinyinInputTest` 在 JVM 层检查所选方案的输入语法、五声与省略声调、ASCII 标点保留、按页筛选资格、非法声调位置、大小写及混输边界。设备专项按以下层次组织：
 
 - `PinyinSettingsTest`、`PinyinSettingsUiTest`：旧配置默认、损坏值只读回退、设置持久化与失败回滚、Bundle 策略传递、关闭中文转换仍保留选择、Remote 模式不覆盖方案、忽略旧替代键、实际设置控件和重建。
-- `PinyinPolicySwitchTest`：独立 Preferences 与模拟 IPC，验证原文／光标／composing spans 不变、无编辑器写入、同时更新两项设置只重查一次、旧请求回复与等值旧候选按钮均拒绝。
-- `TerraPinyinEngineTest`、`TerraPinyinFailureTest`：真实 Rime 在缺少 Luna 资源和会话时的 Terra、注音与共享预测；五声相容性、完整末段筛选、简繁、混输、批量读取和带调分段范围；所选方案故障不静默改用 Luna，也不使其他可用方案失效。断言候选的语言和声调兼容性，不固定首选排名。
+- `PinyinPolicySwitchTest`：独立 Preferences 与模拟 IPC，验证原文／光标／composing spans 不变、无编辑器写入、同时更新两项设置只重查一次、旧请求回复与等值旧候选按钮均拒绝。声调菜单覆盖延迟连接、断线重连、光标移动及关闭时取消等待。
+- `TerraPinyinEngineTest`、`TerraPinyinFailureTest`：真实 Rime 在缺少 Luna 资源和会话时的 Terra、注音与共享预测；五声相容性、完整末段筛选、简繁、网址及路径混输、批量读取和带调分段范围；所选方案故障不静默改用 Luna，也不使其他可用方案失效。断言候选的语言和声调兼容性，不固定首选排名。
 - `TerraPinyinImeTest`：测试自有键盘和编辑器中的短按、长按、退格、内联／非内联预编辑、切换方案、临时筛选、已有声调改写及明确选择候选。所有更改在 `finally` 中恢复，仍由外层工具完整备份与校验回滚。
 
 方案故障另通过真实 `EngineService` Messenger 边界验证：诊断包装保留错误类别，某方案不可用后同一服务中的其他方案与中文续写仍可查询；通用后端故障继续熔断。关闭混输分段时的空输入续写也由此覆盖。包装后的内存／原生链接错误以合成异常注入，验证继续向共享后端传播，不制造真实内存耗尽。

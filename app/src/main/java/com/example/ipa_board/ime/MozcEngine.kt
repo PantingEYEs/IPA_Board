@@ -107,7 +107,6 @@ internal class MozcEngine(context: Context) : QueryEngine {
 internal interface QueryEngine {
     /** Input syntax belongs to the engine; non-roman scripts may be native composition too. */
     val segmentPattern: Regex get() = ROMAN_SEGMENTS
-    fun segments(raw: String) = segmentPattern.findAll(raw)
     fun acceptsInput(raw: String): Boolean = raw.all { it in 'a'..'z' || it in 'A'..'Z' || it == '\'' }
     fun configure(policy: EngineQueryPolicy) {}
     fun query(raw: String): List<Candidate>

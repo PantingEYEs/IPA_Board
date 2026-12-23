@@ -89,8 +89,13 @@ class TerraPinyinEngineTest {
         assertTrue("好<" in mixed("haoˇ<"))
         assertTrue("你//好" in mixed("ni//hao"))
         assertFalse("你/好" in fullTexts(query("niˊhao")))
-        for (literal in listOf("/usr/bin", "//server/share", "https://example.com/path", "person@example.com"))
-            assertTrue(mixed(literal).isEmpty())
+        assertTrue("/你/好" in mixed("/ni/hao"))
+        assertTrue("//你/好" in mixed("//ni/hao"))
+        assertTrue("你@好.你" in mixed("ni@hao.ni"))
+        assertTrue(mixed("https://ni.hao/nihao").any { it.endsWith("://你.好/你好") })
+        assertTrue(mixed("C:\\ni\\hao").any { it.endsWith(":\\你\\好") })
+        val choices = MixedCompositionCandidates.tones(engine, "/ni/hao", policy())
+        assertTrue(choices.getValue('ˇ').candidates.any { it.text == "/你/好" })
     }
 
     @Test fun fifthToneIsDistinctAndPrefixSelectionConsumesTheAdjacentSeparator() {

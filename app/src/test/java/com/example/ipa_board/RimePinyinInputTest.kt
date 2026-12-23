@@ -25,14 +25,19 @@ class RimePinyinInputTest {
             assertNull(raw, terra.encode(raw))
     }
 
-    @Test fun mixedSegmentsPreserveLiteralOffsetsAndAddressBoundaries() {
-        fun parts(raw: String) = TerraTone.segments(raw, terra.segmentPattern).map { it.value }.toList()
+    @Test fun mixedSegmentsTreatAddressesAsOrdinaryText() {
+        fun parts(raw: String) = terra.segmentPattern.findAll(raw).map { it.value }.toList()
         assertEquals(listOf("niˇhaoˇ"), parts("中文😀niˇhaoˇ123!"))
         for (raw in listOf("ni//hao", "ni.hao", "ni,hao", "ni/hao"))
             assertEquals(listOf("ni", "hao"), parts(raw))
         for (mark in "-/<\\;,.") assertEquals(listOf("nihao"), parts(mark + "nihao"))
-        for (literal in listOf("https://example.com/path", "person@example.com", "/usr/bin", "//server/share",
-            "www.example.com", "C:\\path\\file", "1/2", "3-2")) assertTrue(literal, parts(literal).isEmpty())
+        assertEquals(listOf("https", "example", "com", "path"), parts("https://example.com/path"))
+        assertEquals(listOf("person", "example", "com"), parts("person@example.com"))
+        assertEquals(listOf("usr", "bin"), parts("/usr/bin"))
+        assertEquals(listOf("server", "share"), parts("//server/share"))
+        assertEquals(listOf("www", "example", "com"), parts("www.example.com"))
+        assertEquals(listOf("C", "path", "file"), parts("C:\\path\\file"))
+        for (literal in listOf("1/2", "3-2")) assertTrue(literal, parts(literal).isEmpty())
     }
 
     @Test fun retoneChangesOnlyAnExplicitFinalMark() {

@@ -31,9 +31,6 @@ internal class RimeEngine(
     internal val initializedSchemaIds: Set<String> get() = initializedSchemas.toSet()
 
     override val segmentPattern get() = Regex("${pinyinInput.segmentPattern.pattern}|[ㄅ-ㄩˉˊˇˋ˙]+(?:[' ][ㄅ-ㄩˉˊˇˋ˙]+)*")
-    override fun segments(raw: String) = if (pinyinScheme == PinyinScheme.TERRA)
-        TerraTone.segments(raw, segmentPattern) else super.segments(raw)
-
     override fun acceptsInput(raw: String): Boolean =
         if (ZhuyinInput.containsSymbols(raw)) ZhuyinInput.encode(raw) != null else pinyinInput.accepts(raw)
 

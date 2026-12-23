@@ -111,6 +111,84 @@ class PinyinPolicySwitchTest {
         }
     }
 
+    @Test fun openToneMenuReceivesChoicesAfterColdBindWithoutAnotherClick() {
+        Fixture(true).use { f ->
+            val received = mutableListOf<String>()
+            main {
+                f.start()
+                PinyinSettings.setScheme(f.prefs, PinyinScheme.TERRA)
+                f.controller.input("ma")
+                f.coordinator.toneChoices { received += it.getValue('ˇ').candidates.single().text }
+            }
+            drain()
+            assertTrue(f.context.requests.isEmpty())
+            main { f.context.connect() }
+            drain()
+            val probe = f.context.requests.single { it.data.getBoolean(ToneChoice.PROBE) }
+            assertEquals("ma", probe.data.getString("raw"))
+            assertFalse(f.context.requests.first().data.getBoolean(ToneChoice.PROBE))
+            main { replyWithTone(probe) }
+            drain()
+            assertEquals(listOf("馬"), received)
+            main { f.controller.moveCaret(-1) }
+            drain()
+            assertEquals(1, f.context.requests.count { it.data.getBoolean(ToneChoice.PROBE) })
+        }
+    }
+
+    @Test fun dismissingMenuBeforeConnectionCancelsWaitingProbe() {
+        Fixture(true).use { f ->
+            main {
+                f.start()
+                PinyinSettings.setScheme(f.prefs, PinyinScheme.TERRA)
+                f.controller.input("ma")
+                f.coordinator.toneChoices { fail("Menu dismissed") }
+                f.coordinator.cancelToneChoices()
+                f.context.connect()
+            }
+            drain()
+            assertTrue(f.context.requests.isNotEmpty())
+            assertFalse(f.context.requests.any { it.data.getBoolean(ToneChoice.PROBE) })
+        }
+    }
+
+    @Test fun pendingProbeSurvivesReconnectAndCaretRefreshButIgnoresEarlierReplies() {
+        Fixture(true).use { f ->
+            var replies = 0
+            main {
+                f.start()
+                PinyinSettings.setScheme(f.prefs, PinyinScheme.TERRA)
+                f.controller.input("ma")
+                f.context.connect()
+                f.coordinator.toneChoices { replies++ }
+            }
+            drain()
+            main {
+                val (connection, component) = f.context.bindings.single()
+                connection.onServiceDisconnected(component)
+                f.context.connect()
+                assertTrue(f.controller.moveCaret(-1))
+            }
+            drain()
+            val probes = f.context.requests.filter { it.data.getBoolean(ToneChoice.PROBE) }
+            assertEquals(3, probes.size)
+            main { probes.dropLast(1).forEach(::replyWithTone) }
+            drain()
+            assertEquals(0, replies)
+            main { replyWithTone(probes.last()) }
+            drain()
+            assertEquals(1, replies)
+        }
+    }
+
+    private fun replyWithTone(request: Request) {
+        request.reply.send(Message.obtain(null, 1).apply {
+            data = Bundle().apply {
+                putBundle("ˇ", ToneChoice("ma", listOf(Candidate("馬", "繁"))).toBundle())
+            }
+        })
+    }
+
     @Test fun lateToneProbeCannotChangeAnEditedComposition() {
         Fixture(true).use { f ->
             var replies = 0
