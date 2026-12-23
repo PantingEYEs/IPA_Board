@@ -4,6 +4,9 @@
 
 Android `versionName = 0.0.4-dev`、`versionCode = 4`；范围见 [开发计划](docs/0.0.4-development-plan.md)。
 
+- [PR #88](https://github.com/PantingEYEs/IPA_Board/pull/88) 修复地球拼音在混合输入中因斜杠丢失中文候选的问题。ASCII 标点不再指定声调，单引号仍可分隔音节。可直接输入 `ˉˊˇˋ˙`，或在展开候选页的 **Filters** 中选择末音节声调。Rime 连接完成后，已打开的菜单会自动更新。
+- **Filters** 按当前键盘页明确绑定并启用的功能显示。中文可叠加简繁、首个汉字的笔顺、部首、总笔画和声调筛选，日文可筛平假名、片假名及含汉字候选，英文可筛精确匹配、补全及纠错。替代文字随原候选追加。API 35 ARM64 模拟器专项 63/63 通过，[#70](https://github.com/PantingEYEs/IPA_Board/issues/70) 保持开放，继续实机试用。
+
 - [PR #87](https://github.com/PantingEYEs/IPA_Board/pull/87) 修复一次性 Shift 使回车跳过输入框指定动作并保持大写的问题。现在普通回车按输入框要求执行前往、搜索或换行，成功后解除一次性 Shift。大写锁定和显式快捷键保持原有行为。API 35 ARM64 模拟器专项 48/48 通过，已关闭 [#68](https://github.com/PantingEYEs/IPA_Board/issues/68)。
 
 - [PR #86](https://github.com/PantingEYEs/IPA_Board/pull/86) 在设置首页新增 **About**。可查看已安装的应用版本，对照 IPA Engine 和词典的内置版本与已安装版本，按项目离线查阅来源及许可声明。**PantingEYEs** 打开作者主页，**Feedback** 打开发布页。API 35 ARM64 模拟器专项 4/4 通过。[#55](https://github.com/PantingEYEs/IPA_Board/issues/55) 保持开放，待其他开发工作完成后，在发布前复核许可文案、随包资源及外部链接。
