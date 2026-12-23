@@ -4,6 +4,8 @@
 
 Android `versionName = 0.0.4-dev`、`versionCode = 4`；范围见 [开发计划](docs/0.0.4-development-plan.md)。
 
+- [PR #87](https://github.com/PantingEYEs/IPA_Board/pull/87) 修复一次性 Shift 使回车跳过输入框指定动作并保持大写的问题。现在普通回车按输入框要求执行前往、搜索或换行，成功后解除一次性 Shift。大写锁定和显式快捷键保持原有行为。API 35 ARM64 模拟器专项 48/48 通过，已关闭 [#68](https://github.com/PantingEYEs/IPA_Board/issues/68)。
+
 - [PR #86](https://github.com/PantingEYEs/IPA_Board/pull/86) 在设置首页新增 **About**。可查看已安装的应用版本，对照 IPA Engine 和词典的内置版本与已安装版本，按项目离线查阅来源及许可声明。**PantingEYEs** 打开作者主页，**Feedback** 打开发布页。API 35 ARM64 模拟器专项 4/4 通过。[#55](https://github.com/PantingEYEs/IPA_Board/issues/55) 保持开放，待其他开发工作完成后，在发布前复核许可文案、随包资源及外部链接。
 
 - [PR #85](https://github.com/PantingEYEs/IPA_Board/pull/85) 在设置首页增加 Android 后台限制提示和系统应用详情入口。检测到三星国行智能管理器时，提示在开启“限制应用程序和主屏幕”的情况下尝试将 IPA Board 添加到省电主屏幕，再重新选择默认输入法。国行测试机在此操作后已跨过熄屏和后续省电策略检查，持续观察超过两小时。[#78](https://github.com/PantingEYEs/IPA_Board/issues/78) 继续跟踪重启和长期效果，详见[调查记录](docs/diagnostics.md)。
