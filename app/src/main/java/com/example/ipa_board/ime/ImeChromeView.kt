@@ -44,6 +44,19 @@ class ImeChromeView(
 
     val keyboardHost: LinearLayout = object : LinearLayout(context) {
         init { orientation = VERTICAL }
+        private val keyTouches = SplitKeyTouches(this)
+        private var keySequence = false
+        private fun splitActive() = panel == Panel.KEYBOARD &&
+            splitLayout.isActive(width / resources.displayMetrics.density.toDouble())
+
+        override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                keySequence = splitActive()
+            }
+            return if (keySequence) keyTouches.dispatch(event) { super.dispatchTouchEvent(it) }
+                else super.dispatchTouchEvent(event)
+        }
+
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.EXACTLY) {
                 onKeyboardMeasure?.invoke(MeasureSpec.getSize(widthMeasureSpec))
@@ -59,9 +72,10 @@ class ImeChromeView(
         override fun onTouchEvent(event: MotionEvent): Boolean {
             // Child keys receive DOWN first. Only unclaimed touches reach the keyboard surface.
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                // No key claimed the first finger. Keep the entire gesture on the surface.
+                keySequence = false
                 cancelSplitBlankAreaGesture()
-                val widthDp = width / resources.displayMetrics.density.toDouble()
-                if (panel == Panel.KEYBOARD && splitLayout.allowBlankAreaGestures && splitLayout.isActive(widthDp)) {
+                if (splitLayout.allowBlankAreaGestures && splitActive()) {
                     activeBlankAreaGesture = onSplitBlankAreaGesture
                     blankAreaGestureDownTime = event.downTime
                 }
@@ -293,11 +307,20 @@ class ImeChromeView(
         updatePreeditVisibility()
     }
 
+    // A hidden or detached window may never receive the final UP/CANCEL.
+    private fun endWindowTouches() {
+        cancelSplitBlankAreaGesture()
+        cancelStatusGesture()
+        if (currentPointers.isNotEmpty()) {
+            currentPointers.clear()
+            invalidate()
+        }
+    }
+
     /** InputMethodService can retain this view after hiding its window. */
     fun setInputViewActive(active: Boolean) {
         if (!active) {
-            cancelSplitBlankAreaGesture()
-            cancelStatusGesture()
+            endWindowTouches()
             resizeKeyboard(null)
         }
         inputViewActive = active
@@ -305,15 +328,17 @@ class ImeChromeView(
     }
 
     override fun onDetachedFromWindow() {
-        cancelSplitBlankAreaGesture()
-        cancelStatusGesture()
+        endWindowTouches()
         dismissPreedit()
         super.onDetachedFromWindow()
     }
 
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
-        if (visibility == VISIBLE) updatePreeditVisibility() else dismissPreedit()
+        if (visibility == VISIBLE) updatePreeditVisibility() else {
+            endWindowTouches()
+            dismissPreedit()
+        }
     }
 
     fun setBarBindings(bindings: Map<MultifunctionBarSlot, MultifunctionBarBinding>) = multifunctionBar.setBindings(bindings)
@@ -685,10 +710,9 @@ class ImeChromeView(
                         currentPointers[id]?.set(x, y)
                     }
                 }
-                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_POINTER_UP, android.view.MotionEvent.ACTION_CANCEL -> {
-                    // Only remove the current pointer so the crosshair disappears, but keep the path
-                    currentPointers.remove(pointerId)
-                }
+                // Retain paths until the next gesture, but cancellation ends every pointer.
+                MotionEvent.ACTION_POINTER_UP -> currentPointers.remove(pointerId)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> currentPointers.clear()
             }
             invalidate()
         }

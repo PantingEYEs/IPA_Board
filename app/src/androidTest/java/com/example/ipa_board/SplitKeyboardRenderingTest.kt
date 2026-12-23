@@ -303,4 +303,164 @@ class SplitKeyboardRenderingTest {
             assertEquals(2, events.size)
         }
     }
+
+    /** Two nonconsecutive pointer IDs, dispatched through the real view tree including both Split layers. */
+    private inner class MultiTouch(allowed: Boolean = true, showPointers: Boolean = true) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val parent = FrameLayout(context)
+        val chrome = ImeChromeView(context)
+        val config = SplitLayoutConfig(enabled = true, allowBlankAreaGestures = allowed,
+            background = SplitLayer(SplitPosition.CENTER, widthDp = 600.0, snap = false),
+            layers = listOf(SplitLayer(SplitPosition.LEFT, widthDp = 200.0),
+                SplitLayer(SplitPosition.RIGHT, widthDp = 200.0)))
+        val events = mutableListOf<Pair<Int, List<Int>>>()
+        var taps = 0
+        private var down = 0L
+        private fun px(dp: Int) = (dp * context.resources.displayMetrics.density).roundToInt()
+
+        init {
+            parent.addView(chrome)
+            chrome.showPointerLocation = showPointers
+            chrome.setSplitLayout(config)
+            chrome.onSplitBlankAreaGesture = { event ->
+                events += event.action to List(event.pointerCount) { event.getPointerId(it) }
+            }
+            val page = KeyboardLayout("Two layers", listOf(RowLayout(1f, listOf(KeySlot(1f, "a")))), split = config)
+            KeyboardRenderer.render(context, chrome.keyboardHost, page, px(100), Color.WHITE,
+                showKeyPreview = true) { _, _, _ -> taps++ }
+            measure(parent, px(800), px(300))
+        }
+
+        fun send(action: Int, vararg points: Pair<Int, Int>) {
+            val now = SystemClock.uptimeMillis()
+            if (action == MotionEvent.ACTION_DOWN) down = now
+            val properties = Array(points.size) { i -> MotionEvent.PointerProperties().apply {
+                id = points[i].first
+                toolType = MotionEvent.TOOL_TYPE_FINGER
+            } }
+            val coords = Array(points.size) { i -> MotionEvent.PointerCoords().apply {
+                x = px(points[i].second).toFloat()
+                y = ((chrome.keyboardHost.parent as View).top + chrome.keyboardHost.top + px(30)).toFloat()
+                pressure = 1f
+                size = 1f
+            } }
+            val event = MotionEvent.obtain(down, now, action, points.size, properties, coords,
+                0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0)
+            try { parent.dispatchTouchEvent(event) } finally { event.recycle() }
+        }
+
+        val secondDown = MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+        val secondUp = MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+    }
+
+    @Test fun blankStartKeepsBothPointersAcrossKeysAndEitherLiftOrder() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            for (second in listOf(50, 180, 750)) for (firstUp in listOf(false, true)) with(MultiTouch()) {
+                send(MotionEvent.ACTION_DOWN, 3 to 400)
+                send(secondDown, 3 to 400, 7 to second)
+                send(MotionEvent.ACTION_MOVE, 3 to 180, 7 to 620)
+                assertEquals(setOf(3, 7), chrome.currentPointers.keys)
+                val up = if (firstUp) MotionEvent.ACTION_POINTER_UP else secondUp
+                val remaining = if (firstUp) 7 to 620 else 3 to 180
+                send(up, 3 to 180, 7 to 620)
+                assertEquals(setOf(remaining.first), chrome.currentPointers.keys)
+                send(MotionEvent.ACTION_UP, remaining)
+                assertTrue(chrome.currentPointers.isEmpty())
+                assertEquals(listOf(MotionEvent.ACTION_DOWN to listOf(3), secondDown to listOf(3, 7),
+                    MotionEvent.ACTION_MOVE to listOf(3, 7), up to listOf(3, 7),
+                    MotionEvent.ACTION_UP to listOf(remaining.first)), events)
+                assertEquals(0, taps)
+            }
+        }
+    }
+
+    @Test fun secondFingerInGapDoesNotCancelKeyOrStartBlankGesture() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            for (enabled in listOf(true, false)) for (firstUp in listOf(false, true)) with(MultiTouch(enabled)) {
+                send(MotionEvent.ACTION_DOWN, 3 to 180)
+                send(secondDown, 3 to 180, 7 to 400)
+                send(MotionEvent.ACTION_MOVE, 3 to 180, 7 to 620)
+                if (firstUp) {
+                    send(MotionEvent.ACTION_POINTER_UP, 3 to 180, 7 to 620)
+                    assertEquals("Key release must not wait for the gap finger", 1, taps)
+                    send(MotionEvent.ACTION_UP, 7 to 620)
+                } else {
+                    send(secondUp, 3 to 180, 7 to 620)
+                    send(MotionEvent.ACTION_UP, 3 to 180)
+                }
+                assertEquals("enabled=$enabled firstUp=$firstUp", 1, taps)
+                assertTrue(events.isEmpty())
+                assertTrue(chrome.currentPointers.isEmpty())
+            }
+        }
+    }
+
+    @Test fun twoKeyTouchesStillActivateTheirOwnBindings() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            with(MultiTouch()) {
+                send(MotionEvent.ACTION_DOWN, 3 to 180)
+                send(secondDown, 3 to 180, 7 to 620)
+                send(secondUp, 3 to 180, 7 to 620)
+                send(MotionEvent.ACTION_UP, 3 to 180)
+                assertEquals(2, taps)
+                assertTrue(events.isEmpty())
+            }
+        }
+    }
+
+    @Test fun gapFingerBetweenTwoKeysDoesNotChangeWhichPointerLifts() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            for (gap in listOf(50, 400, 750)) with(MultiTouch(showPointers = false)) {
+                send(MotionEvent.ACTION_DOWN, 3 to 180)
+                send(secondDown, 3 to 180, 7 to gap)
+                send(MotionEvent.ACTION_POINTER_DOWN or (2 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                    3 to 180, 7 to gap, 11 to 620)
+                send(MotionEvent.ACTION_POINTER_UP, 3 to 180, 7 to gap, 11 to 620)
+                assertEquals(1, taps)
+                send(MotionEvent.ACTION_MOVE, 7 to 180, 11 to 620)
+                send(secondUp, 7 to 180, 11 to 620)
+                assertEquals(2, taps)
+                send(MotionEvent.ACTION_UP, 7 to 180)
+                assertEquals(2, taps)
+                assertTrue(events.isEmpty())
+            }
+        }
+    }
+
+    @Test fun interruptedBlankGesturesCancelOnceAndNeverResumeMidStream() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val interruptions = listOf<(MultiTouch) -> Unit>(
+                { it.chrome.onSplitBlankAreaGesture = null },
+                { it.chrome.setSplitLayout(it.config.copy(allowBlankAreaGestures = false)) },
+                { it.chrome.showPanel(ImeChromeView.Panel.PAGES) },
+                { it.chrome.setInputViewActive(false); assertTrue(it.chrome.currentPointers.isEmpty()) }
+            )
+            for (interrupt in interruptions) with(MultiTouch()) {
+                chrome.setInputViewActive(true)
+                send(MotionEvent.ACTION_DOWN, 3 to 400)
+                send(secondDown, 3 to 400, 7 to 750)
+                interrupt(this)
+                send(secondUp, 3 to 180, 7 to 620)
+                send(MotionEvent.ACTION_UP, 3 to 180)
+                assertEquals(listOf(MotionEvent.ACTION_DOWN, secondDown, MotionEvent.ACTION_CANCEL),
+                    events.map { it.first })
+                assertEquals(0, taps)
+            }
+        }
+    }
+
+    @Test fun multiPointerCancelClearsEveryCrosshairAndEndsTheGesture() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            for (enabled in listOf(true, false)) with(MultiTouch(enabled)) {
+                send(MotionEvent.ACTION_DOWN, 3 to 400)
+                send(secondDown, 3 to 400, 7 to 750)
+                send(MotionEvent.ACTION_MOVE, 3 to 405, 7 to 710)
+                send(MotionEvent.ACTION_CANCEL, 3 to 405, 7 to 710)
+                assertTrue(chrome.currentPointers.isEmpty())
+                assertEquals(setOf(3, 7), chrome.pointerPaths.keys)
+                assertEquals(if (enabled) 1 else 0, events.count { it.first == MotionEvent.ACTION_CANCEL })
+                assertEquals(0, taps)
+            }
+        }
+    }
 }
