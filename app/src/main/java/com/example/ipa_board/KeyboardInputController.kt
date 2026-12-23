@@ -95,6 +95,9 @@ class KeyboardInputController(
             }
         }
 
+        // A one-shot Shift must not turn ordinary Enter into Shift+Enter and bypass
+        // the editor's action. Explicit shortcuts above and locked Shift keep their modifiers.
+        val singleShiftEnter = slot.action == KeyAction.ENTER && !useCtrl && shiftState == ShiftState.SINGLE
         val handled = when (slot.action.singleStepAction) {
             KeyAction.TEXT -> slot.text.isEmpty() || commitText(
                 connection, transformOutput(if (shiftEnabled) slot.text.uppercase(Locale.ROOT) else slot.text)
@@ -107,7 +110,7 @@ class KeyboardInputController(
             KeyAction.HOME -> sendKey(connection, KeyEvent.KEYCODE_MOVE_HOME, metaState)
             KeyAction.END -> sendKey(connection, KeyEvent.KEYCODE_MOVE_END, metaState)
             KeyAction.TAB -> sendKey(connection, KeyEvent.KEYCODE_TAB, metaState)
-            KeyAction.ENTER -> enter(connection, editorInfo, metaState)
+            KeyAction.ENTER -> enter(connection, editorInfo, if (singleShiftEnter) 0 else metaState)
             KeyAction.UNDO -> historyAction(connection, R.id.undo, KeyEvent.KEYCODE_Z)
             KeyAction.REDO -> historyAction(connection, R.id.redo, KeyEvent.KEYCODE_Y)
             KeyAction.SELECT_ALL -> connection.performContextMenuAction(R.id.selectAll)
@@ -117,7 +120,7 @@ class KeyboardInputController(
             KeyAction.REMOTE_KEYBOARD, KeyAction.ENGINE_DASHBOARD, KeyAction.EMOJI, KeyAction.KAOMOJI, KeyAction.WIDTH_SWAP, KeyAction.PREEDIT_MODE, KeyAction.CALCULATOR, KeyAction.CANDIDATES, KeyAction.CLIPBOARD, KeyAction.PAGES, KeyAction.PREV_PAGE, KeyAction.NEXT_PAGE -> false // IME actions are handled by IpaBoardService.
             else -> true
         }
-        if (handled && (slot.action == KeyAction.TEXT) && slot.text.isNotEmpty()) {
+        if (handled && (singleShiftEnter || (slot.action == KeyAction.TEXT && slot.text.isNotEmpty()))) {
             consumeSingleShift()
         }
         return handled

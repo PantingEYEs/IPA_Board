@@ -596,7 +596,9 @@ class IpaBoardService : InputMethodService() {
                     val sendDraft = editor != null && editor.packageName == packageName &&
                         editor.privateImeOptions?.split(',')?.contains(RemoteKeyboardEditText.SEND_ON_ENTER_OPTION) == true
                     if (composition.literal() && sendDraft) inputController.handle(slot, ic, editor)
-                    if (inputController.consumeSingleShift()) applySettings()
+                    // Sending a Remote draft may already have consumed one-shot Shift.
+                    inputController.consumeSingleShift()
+                    if (beforeShiftState != inputController.shiftState) applySettings()
                     return
                 }
                 slot.action == KeyAction.TEXT && text == " " && composition.raw.isNotEmpty() -> {

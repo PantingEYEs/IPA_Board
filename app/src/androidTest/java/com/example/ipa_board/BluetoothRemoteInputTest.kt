@@ -112,6 +112,21 @@ class BluetoothRemoteInputTest {
             f.finishRequest(true)
         }
 
+    @Test fun oneShotShiftEnterSendsManualDraftOnce() = withEditor(RemoteKeyboardEditText.Mode.MANUAL) { f ->
+        f.editor.sendOnEnter = true
+        val info = EditorInfo()
+        val input = f.connection(info)
+        val controller = KeyboardInputController()
+        assertTrue(input.commitText("draft", 1))
+        controller.handle(KeySlot(1f, action = KeyAction.SHIFT), input, info)
+        assertTrue(controller.handle(KeySlot(1f, action = KeyAction.ENTER), input, info))
+        assertEquals(ShiftState.OFF, controller.shiftState)
+        assertEquals(listOf("draft"), f.requests.map { it.text })
+        assertTrue(f.keys.isEmpty())
+        f.finishRequest(true)
+        f.assertDraft("")
+    }
+
     @Test fun finishOnlyConfirmsOnceWithoutInventingAnImeCandidate() = withEditor { f ->
         val ic = f.connection()
         assertTrue(ic.setComposingText("hao", 1))
