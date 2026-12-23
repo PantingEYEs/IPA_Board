@@ -24,7 +24,7 @@ class PinyinSettingsUiTest {
     private val keys = listOf(PinyinSettings.KEY_SCHEME, PinyinSettings.KEY_TERRA_ALTERNATIVE_TONES,
         EngineFeature.CHINESE_CONVERSION.key)
 
-    @Test fun realSchemeAndAliasControlsPersistAndRemainIndependentOfTheConversionSwitch() = withSettings {
+    @Test fun realSchemeControlsPersistAndRemainIndependentOfTheConversionSwitch() = withSettings {
         assertTrue(prefs.edit().remove(PinyinSettings.KEY_SCHEME).remove(PinyinSettings.KEY_TERRA_ALTERNATIVE_TONES)
             .putBoolean(EngineFeature.CHINESE_CONVERSION.key, true).commit())
         val unrelated = prefs.all.filterKeys { it !in keys }
@@ -36,14 +36,12 @@ class PinyinSettingsUiTest {
                 assertEquals(View.GONE, root(activity).findViewWithTag<View>("terra-pinyin-options").visibility)
             }
             onView(withTagValue(equalTo("pinyin-scheme:${PinyinScheme.TERRA.schemaId}"))).perform(scrollTo(), click())
-            onView(withTagValue(equalTo("terra-alternative-tones"))).perform(scrollTo(), click())
             assertEquals(PinyinScheme.TERRA, PinyinSettings.scheme(prefs))
-            assertTrue(PinyinSettings.alternativeTones(prefs))
             scenario.recreate()
             openOwnedControls(scenario)
             scenario.onActivity { activity ->
                 assertTrue(scheme(activity, PinyinScheme.TERRA).isChecked)
-                assertTrue(root(activity).findViewWithTag<SwitchCompat>("terra-alternative-tones").isChecked)
+                assertNull(root(activity).findViewWithTag<View>("terra-alternative-tones"))
                 root(activity).findViewWithTag<SwitchCompat>("engine-switch:${EngineFeature.CHINESE_CONVERSION.key}").performClick()
                 assertFalse(EngineSettings.enabled(prefs, EngineFeature.CHINESE_CONVERSION))
                 assertTrue(scheme(activity, PinyinScheme.TERRA).isChecked)
@@ -52,11 +50,10 @@ class PinyinSettingsUiTest {
             onView(withTagValue(equalTo("pinyin-scheme:${PinyinScheme.LUNA.schemaId}"))).perform(scrollTo(), click())
             scenario.onActivity { activity ->
                 assertEquals(View.GONE, root(activity).findViewWithTag<View>("terra-pinyin-options").visibility)
-                assertTrue(PinyinSettings.alternativeTones(prefs))
             }
             onView(withTagValue(equalTo("pinyin-scheme:${PinyinScheme.TERRA.schemaId}"))).perform(scrollTo(), click())
             scenario.onActivity { activity ->
-                assertTrue(root(activity).findViewWithTag<SwitchCompat>("terra-alternative-tones").isChecked)
+                assertNull(root(activity).findViewWithTag<View>("terra-alternative-tones"))
                 assertFalse(EngineSettings.enabled(prefs, EngineFeature.CHINESE_CONVERSION))
             }
         }
@@ -74,14 +71,13 @@ class PinyinSettingsUiTest {
                 assertTrue(prefs.edit().putString(PinyinSettings.KEY_SCHEME, PinyinScheme.TERRA.schemaId)
                     .putBoolean(PinyinSettings.KEY_TERRA_ALTERNATIVE_TONES, true).commit())
                 assertTrue(scheme(activity, PinyinScheme.TERRA).isChecked)
-                assertTrue(root(activity).findViewWithTag<SwitchCompat>("terra-alternative-tones").isChecked)
+                assertNull(root(activity).findViewWithTag<View>("terra-alternative-tones"))
             }
             scenario.recreate()
             scenario.onActivity { activity ->
                 assertTrue(scheme(activity, PinyinScheme.TERRA).isChecked)
                 assertEquals(View.VISIBLE, root(activity).findViewWithTag<View>("terra-pinyin-options").visibility)
                 assertEquals(PinyinScheme.TERRA.schemaId, prefs.all[PinyinSettings.KEY_SCHEME])
-                assertTrue(PinyinSettings.alternativeTones(prefs))
             }
         }
     }

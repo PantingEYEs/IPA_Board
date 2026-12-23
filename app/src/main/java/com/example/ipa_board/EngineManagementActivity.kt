@@ -34,7 +34,6 @@ class EngineManagementActivity : Activity() {
     private var pinyinChoiceGroup: RadioGroup? = null
     private val pinyinChoices = linkedMapOf<Int, PinyinScheme>()
     private var terraOptions: LinearLayout? = null
-    private var alternativeTonesSwitch: SwitchCompat? = null
     private var updatingPinyinControls = false
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         switches.filterKeys { it.key == key }.forEach { (feature, views) ->
@@ -416,22 +415,6 @@ class EngineManagementActivity : Activity() {
             tag = "terra-pinyin-options"
             orientation = LinearLayout.VERTICAL
             addView(caption(R.string.terra_pinyin_primary_tones))
-            alternativeTonesSwitch = SwitchCompat(this@EngineManagementActivity).apply {
-                tag = "terra-alternative-tones"
-                isSaveEnabled = false
-                setText(R.string.terra_pinyin_alternative_tones)
-                textSize = 14f
-                setTextColor(Color.WHITE)
-                thumbTintList = ColorStateList.valueOf(Color.WHITE)
-                trackTintList = ColorStateList.valueOf(Color.DKGRAY)
-                minimumHeight = dp(48)
-                setOnCheckedChangeListener { _, checked ->
-                    if (!updatingPinyinControls) {
-                        completePinyinSave(PinyinSettings.setAlternativeTones(this@EngineManagementActivity, checked))
-                    }
-                }
-            }.also { addView(it) }
-            addView(caption(R.string.terra_pinyin_alternative_notice))
         }.also { entry.addView(it) }
         refreshPinyinControls()
     }
@@ -443,7 +426,6 @@ class EngineManagementActivity : Activity() {
             val selected = PinyinSettings.scheme(preferences)
             pinyinChoices.entries.firstOrNull { it.value == selected }?.let { group.check(it.key) }
             terraOptions?.visibility = if (selected == PinyinScheme.TERRA) View.VISIBLE else View.GONE
-            alternativeTonesSwitch?.isChecked = PinyinSettings.alternativeTones(preferences)
         } finally { updatingPinyinControls = false }
     }
 

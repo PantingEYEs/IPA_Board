@@ -62,6 +62,10 @@ class IpaBoardService : InputMethodService() {
     private var directOnly = false
     private var consumedPanelBack = false
     private var panelBackRegistered = false
+    private var filterPage: String? = null
+    private var filterBinding: PageEngineBinding? = null
+    private var toneScope: ToneScope? = null
+    private val candidateFilters = CandidateFilters()
     private var menuPopup: PopupWindow? = null
     private val panelBackCallback = android.window.OnBackInvokedCallback { returnFromPanel() }
     private val clipboard by lazy { getSystemService(ClipboardManager::class.java) }
@@ -225,7 +229,6 @@ class IpaBoardService : InputMethodService() {
         if (key == RemoteKeyboardMode.KEY_SNAPSHOT) applySettings()
         if (key == EngineFeature.CALCULATOR.key) {
             chrome?.setCalculatorEnabled(calculatorEnabled())
-            composition.updateCandidates(composition.candidates.filter { it.language != "∑" })
             refreshCandidates()
         }
         if (key in setOf(SettingsConstants.KEY_PAGE_GROUP_STATE, KEY_LAYOUT_REVISION, KEY_ACTIVE_LAYOUT_FILE, KEY_SHIFT_SHORTCUTS, KEY_CTRL_SHORTCUTS,
@@ -279,6 +282,7 @@ class IpaBoardService : InputMethodService() {
             view.onLiteral = { if (composition.literal()) view.showPanel(ImeChromeView.Panel.KEYBOARD) }
             view.onPanel = { panel ->
                 menuPopup?.dismiss()
+                if (panel == ImeChromeView.Panel.CANDIDATES || toneScope != null) refreshCandidates()
                 updatePanelBack(panel != ImeChromeView.Panel.KEYBOARD)
                 if (panel != ImeChromeView.Panel.ENGINE_DASHBOARD) closeDashboardObservation()
                 if (panel != ImeChromeView.Panel.CLIPBOARD) {
@@ -372,23 +376,39 @@ class IpaBoardService : InputMethodService() {
         }
         isCalcEngineEnabled = !isCalcEngineEnabled
         chrome?.setCalculatorEnabled(calculatorEnabled())
-        composition.updateCandidates(composition.candidates.filter { it.language != "∑" })
         refreshCandidates()
     }
     private fun refreshCandidates() {
         val raw = composition.raw
         val baseStatus = if (directOnly) "Direct Input" else engineStatus
 
-        val originals = composition.candidates.filter { it.replacementId == null }
+        val panel = chrome?.takeIf { it.panel == ImeChromeView.Panel.CANDIDATES }
+        val scope = if (panel == null || directOnly) null
+            else ToneScope.available(filterPage, filterBinding, raw, engines.policy)
+        if (toneScope != scope) {
+            if (toneScope != null) menuPopup?.dismiss()
+            toneScope = scope
+            candidateFilters.clear()
+        }
+        val originals = candidateFilters.results() ?:
+            CalculatorCandidates.merge(raw, calculatorEnabled(), composition.engineCandidates, calculatorSession)
         val rules = runCatching { com.example.ipa_board.shortcuts.ReplacementSettings.load(this) }.getOrDefault(emptyList())
-        val displayCandidates = com.example.ipa_board.shortcuts.ReplacementRules.append(
-            CalculatorCandidates.merge(raw, calculatorEnabled(), originals, calculatorSession), rules)
+        val displayCandidates = com.example.ipa_board.shortcuts.ReplacementRules.append(originals, rules)
 
         composition.updateCandidates(displayCandidates)
         chrome?.setInlinePreeditEnabled(composition.inlineEnabled)
         chrome?.render(raw, displayCandidates, baseStatus, composition.revision,
             preeditDisplay = composition.displayText,
             preeditCaret = composition.displayCaret)
+        if (panel != null) {
+            panel.onStatusClick = null
+            if (scope == null) panel.status.text = panel.candidateTitle()
+            else {
+                val mark = candidateFilters.value(CandidateFilter.TONE).orEmpty()
+                panel.status.text = getString(R.string.terra_tone_title) + (if (mark.isEmpty()) "" else " $mark") + " ▾"
+                panel.onStatusClick = { showToneMenu(panel, scope) }
+            }
+        }
         updateQuickPasteStatus()
     }
 
@@ -423,6 +443,9 @@ class IpaBoardService : InputMethodService() {
         view.setInlinePreeditEnabled(composition.inlineEnabled)
         view.setKeyboardColors(Color.parseColor(appearance.backgroundColor), Color.parseColor(appearance.symbolColor))
         val layout = LayoutFileManager.activeLayout(this)
+        filterPage = page
+        filterBinding = layout.engineBinding
+        if (view.panel == ImeChromeView.Panel.CANDIDATES) refreshCandidates()
         view.setSplitLayout(layout.split)
         val popupBgColor = try { Color.parseColor(appearance.popupBackgroundColor) } catch (_: Exception) { Color.WHITE }
         val popupSymbolColor = try { Color.parseColor(appearance.popupSymbolColor) } catch (_: Exception) { Color.BLACK }
@@ -648,6 +671,42 @@ class IpaBoardService : InputMethodService() {
                         setOnClickListener { showEmoji() }
                     })
                 })
+            }
+        }
+    }
+
+    private fun showToneMenu(view: ImeChromeView, scope: ToneScope) {
+        if (toneScope != scope || closeImeMenuIfShowing()) return
+        val labels = listOf(getString(R.string.terra_tone_all)) + resources.getStringArray(R.array.terra_tones)
+        val selected = candidateFilters.value(CandidateFilter.TONE)?.let { TerraTone.MARKS.indexOf(it) + 1 } ?: 0
+        var options = emptyMap<Char, ToneChoice>()
+        val rows = showSingleChoicePopup(view.statusContainer, view.status, labels, selected) { index ->
+            if (scope != toneScope || chrome !== view) return@showSingleChoicePopup
+            if (index == 0) candidateFilters.remove(CandidateFilter.TONE)
+            else {
+                val mark = TerraTone.MARKS[index - 1]
+                val choice = options[mark] ?: return@showSingleChoicePopup
+                // Install the new scope first. Rewriting an existing mark synchronously re-queries.
+                toneScope = scope.copy(raw = choice.raw)
+                candidateFilters.select(CandidateFilter.TONE, mark.toString(), choice.candidates)
+                if (!composition.replaceTone(scope.raw, choice.raw)) candidateFilters.remove(CandidateFilter.TONE)
+            }
+            refreshCandidates()
+        }
+        val popup = menuPopup ?: return
+        rows.first().contentDescription = labels.first()
+        fun refreshOptions() {
+            rows.drop(1).forEachIndexed { index, row ->
+                row.contentDescription = labels[index + 1]
+                row.isEnabled = TerraTone.MARKS[index] in options
+                row.alpha = if (row.isEnabled) 1f else 0.35f
+            }
+        }
+        refreshOptions()
+        engines.toneChoices { choices ->
+            if (popup === menuPopup && popup.isShowing && scope == toneScope) {
+                options = choices
+                refreshOptions()
             }
         }
     }
@@ -1145,8 +1204,8 @@ class IpaBoardService : InputMethodService() {
         super.onDestroy()
     }
 
-    private fun showSingleChoicePopup(anchorView: View, toggleTarget: View, items: List<String>, selectedIndex: Int, onItemSelected: (Int) -> Unit) {
-        if (closeImeMenuIfShowing()) return
+    private fun showSingleChoicePopup(anchorView: View, toggleTarget: View, items: List<String>, selectedIndex: Int, onItemSelected: (Int) -> Unit): List<View> {
+        if (closeImeMenuIfShowing()) return emptyList()
         val context = this
         val density = resources.displayMetrics.density
         fun dp(v: Int) = (v * density).toInt()
@@ -1208,6 +1267,7 @@ class IpaBoardService : InputMethodService() {
             exitTransition = android.transition.Slide(Gravity.TOP)
         }
         showImeMenu(popup, anchorView, toggleTarget)
+        return List(root.childCount) { root.getChildAt(it) }
     }
 
     private fun closeImeMenuIfShowing(): Boolean {

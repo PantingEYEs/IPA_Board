@@ -30,7 +30,7 @@ internal data class RimeDeployment(val directory: File, val schemaFailures: Map<
         fun prepare(context: Context, schemes: Set<PinyinScheme>, openAsset: (String) -> InputStream): RimeDeployment {
             val profile = schemes.map { it.schemaId }.sorted().joinToString("-")
             val version = "${RimeBundle.BUILD_REVISION.take(12)}-${RimeBundle.BUILD_ID.take(12)}"
-            val directory = File(context.noBackupFilesDir, "rime-source-$version-v1-$profile")
+            val directory = File(context.noBackupFilesDir, "rime-source-$version-v2-$profile")
             val shared = File(directory, "shared").apply { check(mkdirs() || isDirectory) }
             File(directory, "user").apply { check(mkdirs() || isDirectory) }
             val schemas = schemes.map { it.schemaId }.sorted() + "bopomofo"
@@ -63,6 +63,13 @@ internal data class RimeDeployment(val directory: File, val schemaFailures: Map<
                     val temporary = File.createTempFile(".rime-asset-", ".tmp", parent)
                     try {
                         openAsset(path).use { input -> temporary.outputStream().use { input.copyTo(it) } }
+                        // Keep the pinned upstream bundle intact. Terra normally erases explicit
+                        // fifth tones (@16) and aliases ';' to tone 1 (@18). Reserve it for tone 5
+                        // while retaining unmarked spellings. Bopomofo uses a separate algebra.
+                        if (path == "$ASSETS/terra_pinyin.custom.yaml") {
+                            temporary.appendText("\n  speller/algebra/@16: 'xform/5$/;/'\n" +
+                                "  speller/algebra/@18: 'derive/^([a-z]+);$/$1/'\n")
+                        }
                         Files.move(temporary.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
                     } finally { temporary.delete() }
                 }

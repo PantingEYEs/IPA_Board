@@ -6,28 +6,23 @@ import android.content.SharedPreferences
 /** App-level Roman input choices. Compatibility defaults live here, outside the Rime runtime. */
 object PinyinSettings {
     const val KEY_SCHEME = "rime_pinyin_scheme"
+    // Legacy storage key only. Never forward it to a worker or rewrite the user preference.
     const val KEY_TERRA_ALTERNATIVE_TONES = "rime_terra_alternative_tones"
     val DEFAULT_SCHEME = PinyinScheme.LUNA
 
     enum class SaveResult { SAVED, UNCHANGED, FAILED, RESTORE_FAILED }
 
-    fun isKey(key: String?) = key == KEY_SCHEME || key == KEY_TERRA_ALTERNATIVE_TONES
+    fun isKey(key: String?) = key == KEY_SCHEME
     fun scheme(context: Context): PinyinScheme = scheme(EngineSettings.preferences(context))
     fun scheme(preferences: SharedPreferences): PinyinScheme = decodeScheme(preferences.all[KEY_SCHEME])
-    fun alternativeTones(preferences: SharedPreferences): Boolean = decodeAlternativeTones(preferences.all[KEY_TERRA_ALTERNATIVE_TONES])
 
     internal fun decodeScheme(value: Any?): PinyinScheme =
         PinyinScheme.entries.firstOrNull { it.schemaId == value } ?: DEFAULT_SCHEME
-    internal fun decodeAlternativeTones(value: Any?): Boolean = value as? Boolean ?: false
 
     fun setScheme(context: Context, scheme: PinyinScheme): SaveResult =
         setScheme(EngineSettings.preferences(context), scheme)
     fun setScheme(preferences: SharedPreferences, scheme: PinyinScheme): SaveResult =
         save(preferences, KEY_SCHEME, scheme.schemaId)
-    fun setAlternativeTones(context: Context, enabled: Boolean): SaveResult =
-        setAlternativeTones(EngineSettings.preferences(context), enabled)
-    fun setAlternativeTones(preferences: SharedPreferences, enabled: Boolean): SaveResult =
-        save(preferences, KEY_TERRA_ALTERNATIVE_TONES, enabled)
 
     @android.annotation.SuppressLint("ApplySharedPref") // Return write/recovery status instead of claiming an async save succeeded.
     private fun save(preferences: SharedPreferences, key: String, value: Any): SaveResult = synchronized(preferences) {

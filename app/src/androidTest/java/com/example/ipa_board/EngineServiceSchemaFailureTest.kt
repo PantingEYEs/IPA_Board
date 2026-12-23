@@ -43,7 +43,7 @@ class EngineServiceSchemaFailureTest {
             val service = requireNotNull(remote)
             val instance = runtimeState(service).getString("instance")
 
-            val schemaFailure = query(service, 1, PinyinScheme.TERRA, "ni<")
+            val schemaFailure = query(service, 1, PinyinScheme.TERRA, "niˇ")
             // The exact ASSETS/IO issue must survive the real atStage wrapper; QUERY/RUNTIME would
             // reveal that the specialized exception escaped and poisoned the process-wide breaker.
             assertEquals("RIME/ASSETS/IO", schemaFailure.getString("error"))

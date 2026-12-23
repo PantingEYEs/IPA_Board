@@ -38,7 +38,7 @@ class RimeMigrationTest {
                 assertTrue("Existing marker must not bypass resource checks", File(shared, ".ready").isFile)
                 RimeEngine(fixture.context).use { reopened ->
                     reopened.configure(EngineQueryPolicy(pinyinScheme = PinyinScheme.TERRA))
-                    assertTrue(reopened.query("ni<hao<").any { it.text == "你好" })
+                    assertTrue(reopened.query("niˇhaoˇ").any { it.text == "你好" })
                     assertTrue(reopened.query("ㄏㄢˋㄩˇ").any { it.text == "汉语" })
                     assertArrayEquals(dictionaryBytes, dictionary.readBytes())
                     assertArrayEquals(registrationBytes, registration.readBytes())
@@ -77,14 +77,14 @@ class RimeMigrationTest {
             val engine = fixture.engine
             engine.configure(EngineSettings.snapshot(prefs))
             assertNotEquals(legacy.canonicalFile, engine.deploymentDirectory.canonicalFile)
-            assertTrue("Persisted Terra aliases must actually affect native output",
-                engine.query("ma,").any { it.text == "馬" })
-            val raw = "ni<hao<shi\\jie\\"
+            assertFalse("Legacy aliases no longer turn punctuation into tones", engine.acceptsInput("ma,"))
+            assertTrue(engine.query("maˇ").any { it.text == "馬" })
+            val raw = "niˇhaoˇshiˋjieˋ"
             val partial = requireNotNull(engine.query(raw).firstOrNull { it.text == "你好" && it.consumption != null })
             val augmented = ReplacementRules.append(listOf(partial), ReplacementSettings.load(context))
             assertEquals("您好", augmented.last().text)
             assertEquals(partial.consumption, augmented.last().consumption)
-            assertEquals("shi\\jie\\", raw.drop(augmented.last().consumption!!.end))
+            assertEquals("shiˋjieˋ", raw.drop(augmented.last().consumption!!.end))
             assertEquals(page.engineBinding, KeyboardLayout.fromJson(pageFile.readText()).engineBinding)
             assertEquals(mapOf("c" to KeyAction.COPY, "v" to KeyAction.PASTE),
                 SettingsConstants.parseShortcutsJson(prefs.getString(SettingsConstants.KEY_CTRL_SHORTCUTS, null)))
@@ -113,12 +113,12 @@ class RimeMigrationTest {
                     controller.input("nihao")
                     val oldRevision = controller.revision
                     controller.acceptResults(oldRevision, priorResults)
-                    controller.input("😀ma<")
+                    controller.input("😀maˇ")
                     val raw = controller.raw
                     val caret = controller.caret
                     val text = editor.text.toString()
                     val composingStart = BaseInputConnection.getComposingSpanStart(editor.text)
-                    assertThrows(RimeSchemaUnavailableException::class.java) { engine.query("ma<") }
+                    assertThrows(RimeSchemaUnavailableException::class.java) { engine.query("maˇ") }
                     controller.acceptResults(controller.revision, emptyList())
                     controller.acceptResults(oldRevision, priorResults)
                     assertFalse(controller.select(priorResults.first(), oldRevision))

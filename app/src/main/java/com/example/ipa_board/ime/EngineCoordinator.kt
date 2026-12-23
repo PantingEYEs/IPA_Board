@@ -27,7 +27,8 @@ class EngineCoordinator(private val context: Context, private val changed: (Long
     }
     private val preferences = ContextRankingSettings.preferences(context)
     private var ipaGeneration = readIpaGeneration()
-    private var policy = EngineSettings.snapshot(preferences)
+    internal var policy = EngineSettings.snapshot(preferences)
+        private set
     private val preferenceListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == DebugDiagnosticsSettings.KEY_ENABLED && !closed) {
             // DIAGNOSTICS: update every live worker, including one with no current query.
@@ -47,8 +48,7 @@ class EngineCoordinator(private val context: Context, private val changed: (Long
             // A single remote-mode transaction changes many keys. Each callback sees the
             // complete policy; apply it once rather than restarting queries for every key.
             if (policy != nextPolicy) {
-                val spellingChanged = policy.pinyinScheme != nextPolicy.pinyinScheme ||
-                    policy.terraAlternativeTones != nextPolicy.terraAlternativeTones
+                val spellingChanged = policy.pinyinScheme != nextPolicy.pinyinScheme
                 policy = nextPolicy
                 semantic.preferenceChanged()
                 syncBindings()
@@ -90,6 +90,31 @@ class EngineCoordinator(private val context: Context, private val changed: (Long
         clients.forEach { it.items = emptyList(); it.send() }
         publish()
     }
+    internal fun toneChoices(callback: (Map<Char, ToneChoice>) -> Unit) {
+        val target = clients.first { it.label == "ZH" }.remote ?: return
+        val generation = requestId
+        if (closed || !policy.wantsQuery("ZH", raw.isEmpty()) || raw.isEmpty()) return
+        val receiver = Messenger(Handler(Looper.getMainLooper()) { reply ->
+            if (!closed && requestId == generation && !reply.data.containsKey("error")) {
+                callback(ToneChoice.read(reply.data, raw))
+            }
+            true
+        })
+        try {
+            target.send(Message.obtain(null, 1).apply {
+                replyTo = receiver
+                data = Bundle().apply {
+                    putBoolean(ToneChoice.PROBE, true)
+                    putString("raw", raw)
+                    policy.writeTo(this)
+                    DebugDiagnosticsSettings.writeTo(this, preferences)
+                }
+            })
+        } catch (_: RemoteException) {
+            AppDiagnostics.signal(DiagnosticComponent.RIME, DiagnosticStage.SEND, DiagnosticKind.IPC)
+        }
+    }
+
     fun suspendSemantic() { semantic.release() }
     fun close() {
         closed = true; semantic.release(); preferences.unregisterOnSharedPreferenceChangeListener(preferenceListener)

@@ -31,13 +31,16 @@ internal class RimeEngine(
     internal val initializedSchemaIds: Set<String> get() = initializedSchemas.toSet()
 
     override val segmentPattern get() = Regex("${pinyinInput.segmentPattern.pattern}|[ㄅ-ㄩˉˊˇˋ˙]+(?:[' ][ㄅ-ㄩˉˊˇˋ˙]+)*")
+    override fun segments(raw: String) = if (pinyinScheme == PinyinScheme.TERRA)
+        TerraTone.segments(raw, segmentPattern) else super.segments(raw)
+
     override fun acceptsInput(raw: String): Boolean =
         if (ZhuyinInput.containsSymbols(raw)) ZhuyinInput.encode(raw) != null else pinyinInput.accepts(raw)
 
     override fun configure(policy: EngineQueryPolicy) {
         scriptConversionEnabled = policy.enabled(EngineFeature.SCRIPT_CONVERSION)
         pinyinScheme = policy.pinyinScheme
-        pinyinInput = RimePinyinInput(pinyinScheme, policy.terraAlternativeTones)
+        pinyinInput = RimePinyinInput(pinyinScheme)
     }
 
     private val phrases by lazy {
@@ -94,12 +97,15 @@ internal class RimeEngine(
             initializedSchemas += schema
             rows.filter { it.startByte == it.prefixEndByte }.flatMap { item ->
                 val encodedEnd = item.endByte + item.committedInputBytes
-                // Neutral Zhuyin tones reorder keys. Accept exact re-encoding boundaries only.
-                val end = (1..raw.length).lastOrNull { index ->
+                // Both spellings use one ASCII key per input character. A leading neutral
+                // mark changes key order, so verify the prefix before consuming it.
+                val boundary = encodedEnd.takeIf { index ->
                     val prefix = raw.take(index)
                     val encoded = if (schema == "bopomofo") ZhuyinInput.encode(prefix) else pinyinInput.encode(prefix)
                     encoded == input.take(encodedEnd)
                 } ?: return@flatMap emptyList()
+                val end = if (schema == "terra_pinyin" && boundary + 1 < raw.length &&
+                    raw[boundary] == '\'') boundary + 1 else boundary
                 val consumption = if (end < raw.length) CandidateConsumption(raw, end, "Rime", "$schema:${item.rank}") else null
                 listOfNotNull(Candidate(item.text, "繁", item.rank, consumption = consumption),
                     if (scriptConversionEnabled) Candidate(convert(item.text), "简", item.rank, consumption = consumption) else null)

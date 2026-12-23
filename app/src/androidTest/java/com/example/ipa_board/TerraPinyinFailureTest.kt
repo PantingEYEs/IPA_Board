@@ -22,19 +22,19 @@ class TerraPinyinFailureTest {
     @Test fun selectedUnavailableSchemaDoesNotSilentlyCreateOrQueryLunaAsAFallback() {
         engine.configure(terraPolicy())
         val sessionsBefore = engine.initializedSchemaIds.toSet()
-        assertThrows(RimeSchemaUnavailableException::class.java) { engine.query("ma<") }
+        assertThrows(RimeSchemaUnavailableException::class.java) { engine.query("maˇ") }
         assertEquals(sessionsBefore, engine.initializedSchemaIds)
         assertFalse(engine.initializedSchemaIds.contains("terra_pinyin"))
     }
 
     @Test fun aTerraResourceFailureDoesNotPoisonLunaOrTheSeparateZhuyinSession() {
         engine.configure(terraPolicy())
-        assertThrows(RimeSchemaUnavailableException::class.java) { engine.query("ni<hao<") }
+        assertThrows(RimeSchemaUnavailableException::class.java) { engine.query("niˇhaoˇ") }
         engine.configure(EngineQueryPolicy(pinyinScheme = PinyinScheme.LUNA))
         assertTrue(engine.query("nihao").any { it.text == "你好" && it.consumption == null })
         engine.configure(terraPolicy())
         assertTrue(engine.query("ㄋㄧˇㄏㄠˇ").any { it.text == "你好" && it.consumption == null })
-        assertThrows(RimeSchemaUnavailableException::class.java) { engine.query("ma<") }
+        assertThrows(RimeSchemaUnavailableException::class.java) { engine.query("maˇ") }
         assertFalse(engine.initializedSchemaIds.contains("terra_pinyin"))
     }
 

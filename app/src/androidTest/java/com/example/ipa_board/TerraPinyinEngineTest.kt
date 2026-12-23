@@ -29,21 +29,20 @@ class TerraPinyinEngineTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val engine get() = fixture.engine
 
-    private fun policy(alternatives: Boolean = false, conversion: Boolean = true) = EngineQueryPolicy(
+    private fun policy(conversion: Boolean = true) = EngineQueryPolicy(
         mapOf(EngineFeature.SCRIPT_CONVERSION to conversion),
         pinyinScheme = PinyinScheme.TERRA,
-        terraAlternativeTones = alternatives,
     )
 
-    private fun query(raw: String, alternatives: Boolean = false, conversion: Boolean = true): List<Candidate> {
-        engine.configure(policy(alternatives, conversion))
+    private fun query(raw: String, conversion: Boolean = true): List<Candidate> {
+        engine.configure(policy(conversion))
         return engine.query(raw)
     }
 
     private fun fullTexts(candidates: List<Candidate>) = candidates.filter { it.consumption == null }.map { it.text }
 
     @Test fun terraZhuyinAndPredictionWorkWithNoLunaResourcesOrSession() {
-        assertTrue(fullTexts(query("ni<hao<")).contains("你好"))
+        assertTrue(fullTexts(query("niˇhaoˇ")).contains("你好"))
         assertTrue(fullTexts(query("ㄋㄧˇㄏㄠˇ")).contains("你好"))
         val prediction = engine.query("", "谢谢")
         assertTrue("Shared phrase prediction must remain available", prediction.isNotEmpty())
@@ -59,7 +58,7 @@ class TerraPinyinEngineTest {
 
     @Test fun allFourPrimaryToneSymbolsSelectCompatibleSingleToneCharacters() {
         // These four dictionary entries have one pronunciation each: ma1, ma2, ma3, ma4.
-        val examples = linkedMapOf("ma-" to "媽", "ma/" to "麻", "ma<" to "馬", "ma\\" to "罵")
+        val examples = linkedMapOf("maˉ" to "媽", "maˊ" to "麻", "maˇ" to "馬", "maˋ" to "罵")
         for ((raw, expected) in examples) {
             val texts = fullTexts(query(raw, conversion = false))
             assertTrue("$raw must produce its compatible character: $texts", expected in texts)
@@ -68,34 +67,67 @@ class TerraPinyinEngineTest {
     }
 
     @Test fun omittedTonesApostrophesAbbreviationsAndUppercaseStillConvert() {
-        for (raw in listOf("nihao", "ni'hao", "ni<hao<", "ni<'hao<", "NI<HAO<")) {
+        for (raw in listOf("nihao", "ni'hao", "niˇhaoˇ", "niˇ'haoˇ", "NIˇHAOˇ")) {
             assertTrue("No greeting for $raw", fullTexts(query(raw)).contains("你好"))
         }
-        assertTrue("A supplied first-syllable tone must allow omitted following tone", fullTexts(query("ni<hao")).contains("你好"))
-        assertTrue("Upstream initial abbreviation remains usable", query("n<").isNotEmpty())
+        assertTrue("A supplied first-syllable tone must allow omitted following tone", fullTexts(query("niˇhao")).contains("你好"))
+        assertTrue("Upstream initial abbreviation remains usable", query("nˇ").isNotEmpty())
     }
 
-    @Test fun documentedAlternativeToneKeysAreOptInAndDoNotInventTheReadmeOnlyGreaterThanKey() {
-        val alternatives = linkedMapOf("ma;" to "媽", "ma," to "馬", "ma." to "罵")
-        for ((raw, expected) in alternatives) {
-            engine.configure(policy(alternatives = false))
-            assertFalse("Default tone spelling must not claim ordinary punctuation: $raw", engine.acceptsInput(raw))
-            val literalPunctuation = MixedCompositionCandidates.query(engine, raw, "", "", supportsPrediction = false)
-            assertTrue(literalPunctuation.isNotEmpty())
-            assertTrue(literalPunctuation.all { it.text.endsWith(raw.last()) })
-            val enabled = fullTexts(query(raw, alternatives = true, conversion = false))
-            assertTrue("Enabled $raw must use the upstream tone spelling: $enabled", expected in enabled)
-            assertTrue((listOf("媽", "麻", "馬", "罵") - expected).none { it in enabled })
+    @Test fun punctuationSurvivesMixedConversionAndNeverSelectsATone() {
+        engine.configure(policy())
+        fun mixed(raw: String) = MixedCompositionCandidates.query(engine, raw, "", "", false).map { it.text }
+        for (mark in "-/<\\;,.>") {
+            val raw = "ma$mark"
+            assertFalse(engine.acceptsInput(raw))
+            val texts = mixed(raw)
+            assertTrue(texts.isNotEmpty())
+            assertTrue(texts.all { it.endsWith(mark) })
         }
-        engine.configure(policy(alternatives = true))
-        assertFalse(engine.acceptsInput("ma>"))
-        val greaterThan = MixedCompositionCandidates.query(engine, "ma>", "", "", supportsPrediction = false)
-        assertTrue(greaterThan.isNotEmpty())
-        assertTrue(greaterThan.all { it.text.endsWith('>') })
+        for (prefix in listOf("/", "(")) assertTrue(prefix + "你好" in mixed(prefix + "nihao"))
+        assertTrue("你/好" in mixed("ni/hao"))
+        assertTrue("好<" in mixed("haoˇ<"))
+        assertTrue("你//好" in mixed("ni//hao"))
+        assertFalse("你/好" in fullTexts(query("niˊhao")))
+        for (literal in listOf("/usr/bin", "//server/share", "https://example.com/path", "person@example.com"))
+            assertTrue(mixed(literal).isEmpty())
+    }
+
+    @Test fun fifthToneIsDistinctAndPrefixSelectionConsumesTheAdjacentSeparator() {
+        val neutral = fullTexts(query("ma˙"))
+        assertEquals(neutral, fullTexts(query("˙ma")))
+        assertTrue("neutral readings $neutral", "嗎" in neutral && "媽" !in neutral)
+        assertTrue("嗎" in fullTexts(query("ma")))
+        for (raw in listOf("niˇ'haoˇ", "niˇhaoˇ", "niˇ˙ma")) {
+            val first = query(raw).first { it.text == "你" && it.consumption != null }
+            assertEquals(if (raw.endsWith("ma")) "˙ma" else "haoˇ", raw.drop(first.consumption!!.end))
+        }
+    }
+
+    @Test fun toneProbesUseFullFinalMatchesOnlyAndRespectMixedInputPolicy() {
+        engine.configure(policy())
+        val options = MixedCompositionCandidates.tones(engine, "123niˇhaoˇ!", policy())
+        val fourth = options.getValue('ˋ')
+        assertEquals("123niˇhaoˋ!", fourth.raw)
+        assertTrue(fourth.candidates.all { it.consumption == null && it.text.startsWith("123") && it.text.endsWith("!") })
+        val all = MixedCompositionCandidates.tones(engine, "ma", policy())
+        assertEquals(TerraTone.MARKS.toSet(), all.keys)
+        assertTrue(all.values.all { it.raw == "ma" })
+        assertTrue(all.getValue('˙').candidates.any { it.text == "嗎" })
+        // A convertible first segment must not rescue an unsupported reading of the last.
+        val last = MixedCompositionCandidates.tones(engine, "ne", policy())
+        assertFalse('ˊ' in last)
+        assertEquals(last.keys, MixedCompositionCandidates.tones(engine, "ma123ne!", policy()).keys)
+        val replacements = ReplacementRules.append(all.getValue('ˇ').candidates,
+            listOf(ReplacementRule("tone", "馬", "罵"), ReplacementRule("second", "罵", "再")))
+        assertEquals("罵", replacements.last().text)
+        assertEquals("tone", replacements.last().replacementId)
+        assertTrue(MixedCompositionCandidates.tones(engine, "123ma", EngineQueryPolicy(
+            mapOf(EngineFeature.SEGMENTATION to false), PinyinScheme.TERRA)).isEmpty())
     }
 
     @Test fun simplifiedTraditionalAndLiteralMixedInputRetainTheirContracts() {
-        val raw = "han\\yu<"
+        val raw = "hanˋyuˇ"
         val both = query(raw)
         assertTrue(fullTexts(both).contains("漢語"))
         assertTrue(fullTexts(both).contains("汉语"))
@@ -104,7 +136,7 @@ class TerraPinyinEngineTest {
         assertTrue(traditional.all { it.language == "繁" })
 
         engine.configure(policy())
-        val mixedRaw = "前😀ni<hao<123!"
+        val mixedRaw = "前😀niˇhaoˇ123!"
         val mixed = MixedCompositionCandidates.query(engine, mixedRaw, "", "", supportsPrediction = false)
         assertTrue(mixed.map { it.text }.contains("前😀你好123!"))
         assertTrue(mixed.all { it.text.startsWith("前😀") && it.text.endsWith("123!") })
@@ -130,7 +162,7 @@ class TerraPinyinEngineTest {
     @Test fun nativeBatchEnumerationReadsOnceAndLeavesNoPriorComposition() {
         engine.configure(policy())
         val before = fixture.queries.calls.size
-        val raw = "ni<hao<shi\\jie\\"
+        val raw = "niˇhaoˇshiˋjieˋ"
         val results = engine.query(raw)
         val call = fixture.queries.calls.drop(before).single()
         assertEquals("terra_pinyin", call.schema)
@@ -139,7 +171,7 @@ class TerraPinyinEngineTest {
         assertTrue("Read real native candidates", RimeCandidateBatch.decode(packet, call.input.length).isNotEmpty())
         assertTrue(results.any { it.consumption == null })
         assertTrue(results.any { it.consumption != null })
-        engine.query("ma<")
+        engine.query("maˇ")
         assertEquals(results, engine.query(raw))
         assertArrayEquals(packet, fixture.queries.calls.last().packet)
     }
@@ -152,21 +184,21 @@ class TerraPinyinEngineTest {
                 IllegalStateException("Synthetic process-wide failure"),
             )
             fixture.queries.failNextQuery = failure
-            val thrown = assertThrows(DiagnosticStageException::class.java) { engine.query("ma<") }
+            val thrown = assertThrows(DiagnosticStageException::class.java) { engine.query("maˇ") }
             assertSame("Process failures must retain their original diagnostic wrapper", failure, thrown)
             assertTrue("A process failure must not cache Terra as an unavailable schema",
-                fullTexts(query("ni<hao<")).contains("你好"))
+                fullTexts(query("niˇhaoˇ")).contains("你好"))
         }
     }
 
     @Test fun nativePartialSelectionAndReplacementKeepTheCompleteToneBearingSuffixInBothPreeditModes() {
-        val raw = "ni<hao<shi\\jie\\"
+        val raw = "niˇhaoˇshiˋjieˋ"
         val results = query(raw)
         val partial = requireNotNull(results.firstOrNull { it.text == "你好" && it.consumption != null }) {
             "No native partial greeting: $results"
         }
-        assertEquals("shi\\jie\\", raw.drop(partial.consumption!!.end))
-        assertEquals("ni<hao<".length, partial.consumption.end)
+        assertEquals("shiˋjieˋ", raw.drop(partial.consumption!!.end))
+        assertEquals("niˇhaoˇ".length, partial.consumption.end)
         assertTrue(results.any { it.consumption == null })
         results.mapNotNull { it.consumption }.forEach { assertTrue(it.validFor(raw)) }
 
@@ -181,9 +213,9 @@ class TerraPinyinEngineTest {
                 controller.acceptResults(controller.revision, augmented)
                 val previousRevision = controller.revision
                 assertTrue(controller.select(augmented.last()))
-                assertEquals("shi\\jie\\", controller.raw)
+                assertEquals("shiˋjieˋ", controller.raw)
                 assertEquals(controller.raw.length, controller.caret)
-                assertEquals(if (inline) "您好shi\\jie\\" else "您好", editor.text.toString())
+                assertEquals(if (inline) "您好shiˋjieˋ" else "您好", editor.text.toString())
                 assertFalse(controller.select(augmented.last(), previousRevision))
                 if (inline) assertEquals(2, BaseInputConnection.getComposingSpanStart(editor.text))
             } finally { controller.finish() }
@@ -191,26 +223,26 @@ class TerraPinyinEngineTest {
     }
 
     @Test fun deletingAndRestoringToneAtTheCaretUpdatesNativeChoicesAndPreservesRawInput() {
-        val thirdTone = query("ma<", conversion = false)
-        val fourthTone = query("ma\\", conversion = false)
+        val thirdTone = query("maˇ", conversion = false)
+        val fourthTone = query("maˋ", conversion = false)
         for (inline in listOf(false, true)) instrumentation.runOnMainSync {
             val editor = EditText(fixture.context)
             val connection = requireNotNull(editor.onCreateInputConnection(EditorInfo()))
             val controller = CompositionController({ connection }, { _, _ -> }, {}, initialInlineEnabled = inline)
             try {
-                controller.input("ma<")
+                controller.input("maˇ")
                 controller.acceptResults(controller.revision, thirdTone)
                 val stale = controller.candidates.first { it.text == "馬" }
                 val oldRevision = controller.revision
                 assertTrue(controller.backspace())
                 assertEquals("ma", controller.raw)
-                controller.input("\\")
-                assertEquals("ma\\", controller.raw)
+                controller.input("ˋ")
+                assertEquals("maˋ", controller.raw)
                 assertFalse(controller.select(stale, oldRevision))
                 controller.acceptResults(controller.revision, fourthTone)
                 assertTrue(controller.moveCaret(-1))
                 assertEquals(2, controller.caret)
-                assertEquals("ma\\", controller.raw)
+                assertEquals("maˋ", controller.raw)
                 assertTrue(controller.moveCaret(1))
                 controller.acceptResults(controller.revision, fourthTone)
                 assertTrue(controller.select(controller.candidates.first { it.text == "罵" }))
