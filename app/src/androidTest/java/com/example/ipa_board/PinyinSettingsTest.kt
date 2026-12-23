@@ -14,7 +14,6 @@ class PinyinSettingsTest {
     @Test fun oldAndMalformedPreferencesKeepTheCompatibilityDefaultWithoutRewritingData() = owned { prefs ->
         val before = prefs.all
         assertEquals(PinyinScheme.LUNA, PinyinSettings.scheme(prefs))
-        assertFalse(PinyinSettings.alternativeTones(prefs))
         assertEquals(before, prefs.all)
         for (bad in listOf<Any>("future-schema", 17, false, setOf("opaque"))) {
             val editor = prefs.edit()
@@ -24,32 +23,29 @@ class PinyinSettingsTest {
             val malformed = prefs.all
             val policy = EngineSettings.snapshot(prefs)
             assertEquals(PinyinScheme.LUNA, policy.pinyinScheme)
-            assertFalse(policy.terraAlternativeTones)
             assertEquals(malformed, prefs.all)
         }
     }
 
-    @Test fun schemeAndAliasChoicePersistWithoutChangingFeaturesAndTravelInThePolicyEnvelope() = owned { prefs ->
+    @Test fun schemePersistsWithoutChangingFeaturesOrForwardingLegacyAliases() = owned { prefs ->
         assertTrue(prefs.edit().putBoolean(EngineFeature.CHINESE_CONVERSION.key, false)
             .putBoolean(EngineFeature.SCRIPT_CONVERSION.key, false).putString("future_setting", "keep").commit())
+        assertTrue(prefs.edit().putBoolean(PinyinSettings.KEY_TERRA_ALTERNATIVE_TONES, true).commit())
         val unrelated = prefs.all
         assertEquals(PinyinSettings.SaveResult.SAVED, PinyinSettings.setScheme(prefs, PinyinScheme.TERRA))
-        assertEquals(PinyinSettings.SaveResult.SAVED, PinyinSettings.setAlternativeTones(prefs, true))
         assertEquals(unrelated, prefs.all.filterKeys { !PinyinSettings.isKey(it) })
         val original = EngineSettings.snapshot(prefs)
         val envelope = Bundle().also { original.writeTo(it) }
         val restored = EngineQueryPolicy.from(envelope)
         assertEquals(original, restored)
         assertEquals(PinyinScheme.TERRA, restored.pinyinScheme)
-        assertTrue(restored.terraAlternativeTones)
+        assertFalse(envelope.containsKey(PinyinSettings.KEY_TERRA_ALTERNATIVE_TONES))
         assertFalse(restored.wantsQuery("ZH", false))
         assertFalse(restored.enabled(EngineFeature.SCRIPT_CONVERSION))
         assertTrue(restored.wantsQuery("ZH", true))
 
         assertEquals(PinyinSettings.SaveResult.SAVED, PinyinSettings.setScheme(prefs, PinyinScheme.LUNA))
-        assertTrue("Changing schemas must not erase the saved Terra preference", PinyinSettings.alternativeTones(prefs))
         assertEquals(PinyinSettings.SaveResult.SAVED, PinyinSettings.setScheme(prefs, PinyinScheme.TERRA))
-        assertTrue(PinyinSettings.alternativeTones(prefs))
     }
 
     @Test fun olderOrMalformedPolicyEnvelopesUseDefaultsWithoutDisablingOtherOptions() {
@@ -59,24 +55,19 @@ class PinyinSettingsTest {
         bundle.putString(PinyinSettings.KEY_TERRA_ALTERNATIVE_TONES, "yes")
         val policy = EngineQueryPolicy.from(bundle)
         assertEquals(PinyinSettings.DEFAULT_SCHEME, policy.pinyinScheme)
-        assertFalse(policy.terraAlternativeTones)
         assertFalse(policy.enabled(EngineFeature.JAPANESE_CONVERSION))
         assertTrue(policy.enabled(EngineFeature.CHINESE_CONVERSION))
     }
 
     @Test fun remoteKeyboardOverridesFeaturesButDoesNotRestoreOrReplacePinyinChoices() = owned { prefs ->
         PinyinSettings.setScheme(prefs, PinyinScheme.TERRA)
-        PinyinSettings.setAlternativeTones(prefs, true)
         val mode = RemoteKeyboardMode(prefs)
         assertEquals(RemoteKeyboardMode.Result.ENABLED, mode.toggle())
         assertFalse(EngineSettings.snapshot(prefs).needsRuntime("ZH"))
         assertEquals(PinyinScheme.TERRA, PinyinSettings.scheme(prefs))
-        assertTrue(PinyinSettings.alternativeTones(prefs))
         assertEquals(PinyinSettings.SaveResult.SAVED, PinyinSettings.setScheme(prefs, PinyinScheme.LUNA))
-        assertEquals(PinyinSettings.SaveResult.SAVED, PinyinSettings.setAlternativeTones(prefs, false))
         assertEquals(RemoteKeyboardMode.Result.RESTORED, mode.restore())
         assertEquals(PinyinScheme.LUNA, PinyinSettings.scheme(prefs))
-        assertFalse(PinyinSettings.alternativeTones(prefs))
         assertTrue(EngineSettings.snapshot(prefs).wantsQuery("ZH", false))
     }
 
@@ -91,11 +82,6 @@ class PinyinSettingsTest {
             assertEquals(2, failing.commits)
             assertEquals(before, prefs.all)
         }
-        assertTrue(prefs.edit().remove(PinyinSettings.KEY_TERRA_ALTERNATIVE_TONES).commit())
-        val beforeAlias = prefs.all
-        assertEquals(PinyinSettings.SaveResult.FAILED,
-            PinyinSettings.setAlternativeTones(CommitResults(prefs, listOf(false, true)), true))
-        assertEquals(beforeAlias, prefs.all)
     }
 
     @Test fun unchangedWritesAreSkippedAndFailedRecoveryIsReportedSeparately() = owned { prefs ->

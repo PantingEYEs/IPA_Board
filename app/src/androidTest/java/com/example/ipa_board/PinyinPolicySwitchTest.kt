@@ -30,7 +30,7 @@ class PinyinPolicySwitchTest {
     @Test fun changingSchemePreservesTextCaretAndSpansAndRejectsOldRepliesAndEqualOldButtons() {
         for (inline in listOf(true, false)) {
             Fixture(inline).use { f ->
-                main { f.start(); f.controller.input("ni<hao<"); assertTrue(f.controller.moveCaret(-2)); f.context.connect() }
+                main { f.start(); f.controller.input("niˇhaoˇ"); assertTrue(f.controller.moveCaret(-2)); f.context.connect() }
                 drain()
                 val old = f.context.requests.last()
                 val same = Candidate("你好", "简", kind = CandidateKind.CONVERSION)
@@ -44,7 +44,7 @@ class PinyinPolicySwitchTest {
                     oldRevision = f.controller.revision
                     f.connection.writes.clear()
                     assertTrue(f.prefs.edit().putString(PinyinSettings.KEY_SCHEME, PinyinScheme.TERRA.schemaId).commit())
-                    assertEquals("ni<hao<", f.controller.raw)
+                    assertEquals("niˇhaoˇ", f.controller.raw)
                     assertEquals(5, f.controller.caret)
                     assertEquals(editorBefore, f.editorState())
                     assertTrue(f.connection.writes.isEmpty())
@@ -54,7 +54,7 @@ class PinyinPolicySwitchTest {
                 drain()
                 val fresh = f.context.requests.last()
                 assertEquals(PinyinScheme.TERRA, EngineQueryPolicy.from(fresh.data).pinyinScheme)
-                assertEquals("ni<hao<", fresh.data.getString("raw"))
+                assertEquals("niˇhaoˇ", fresh.data.getString("raw"))
                 assertTrue(fresh.data.getLong("requestId") > old.data.getLong("requestId"))
                 main { f.context.reply(fresh, same.text) }
                 drain()
@@ -76,9 +76,9 @@ class PinyinPolicySwitchTest {
         }
     }
 
-    @Test fun atomicSchemeAndAliasChangesRequeryOnceAndSwitchingAwayNeverStripsToneMarks() {
+    @Test fun atomicSchemeAndLegacySettingChangesRequeryOnceAndSwitchingAwayNeverStripsToneMarks() {
         Fixture(false).use { f ->
-            main { f.start(); f.controller.input("hao<"); f.context.connect() }
+            main { f.start(); f.controller.input("haoˇ"); f.context.connect() }
             drain()
             val beforeRequests = f.context.requests.size
             var beforeRevision = 0L
@@ -94,9 +94,9 @@ class PinyinPolicySwitchTest {
                 assertEquals(beforeRevision + 1, f.controller.revision)
                 val policy = EngineQueryPolicy.from(f.context.requests.last().data)
                 assertEquals(PinyinScheme.TERRA, policy.pinyinScheme)
-                assertTrue(policy.terraAlternativeTones)
+                assertFalse(f.context.requests.last().data.containsKey(PinyinSettings.KEY_TERRA_ALTERNATIVE_TONES))
                 assertTrue(f.prefs.edit().putString(PinyinSettings.KEY_SCHEME, PinyinScheme.LUNA.schemaId).commit())
-                assertEquals("hao<", f.controller.raw)
+                assertEquals("haoˇ", f.controller.raw)
                 assertEquals(4, f.controller.caret)
                 assertEquals("前後", f.editor.text.toString())
                 assertTrue(f.connection.writes.isEmpty())
@@ -106,14 +106,122 @@ class PinyinPolicySwitchTest {
             val beforeAlias = f.context.requests.size
             main { assertTrue(f.prefs.edit().putBoolean(PinyinSettings.KEY_TERRA_ALTERNATIVE_TONES, false).commit()) }
             drain()
-            assertEquals(beforeAlias + 1, f.context.requests.size)
-            main { assertTrue(f.connection.writes.isEmpty()); assertEquals("hao<", f.controller.raw) }
+            assertEquals(beforeAlias, f.context.requests.size)
+            main { assertTrue(f.connection.writes.isEmpty()); assertEquals("haoˇ", f.controller.raw) }
+        }
+    }
+
+    @Test fun openToneMenuReceivesChoicesAfterColdBindWithoutAnotherClick() {
+        Fixture(true).use { f ->
+            val received = mutableListOf<String>()
+            main {
+                f.start()
+                PinyinSettings.setScheme(f.prefs, PinyinScheme.TERRA)
+                f.controller.input("ma")
+                f.coordinator.toneChoices { received += it.getValue('ˇ').candidates.single().text }
+            }
+            drain()
+            assertTrue(f.context.requests.isEmpty())
+            main { f.context.connect() }
+            drain()
+            val probe = f.context.requests.single { it.data.getBoolean(ToneChoice.PROBE) }
+            assertEquals("ma", probe.data.getString("raw"))
+            assertFalse(f.context.requests.first().data.getBoolean(ToneChoice.PROBE))
+            main { replyWithTone(probe) }
+            drain()
+            assertEquals(listOf("馬"), received)
+            main { f.controller.moveCaret(-1) }
+            drain()
+            assertEquals(1, f.context.requests.count { it.data.getBoolean(ToneChoice.PROBE) })
+        }
+    }
+
+    @Test fun dismissingMenuBeforeConnectionCancelsWaitingProbe() {
+        Fixture(true).use { f ->
+            main {
+                f.start()
+                PinyinSettings.setScheme(f.prefs, PinyinScheme.TERRA)
+                f.controller.input("ma")
+                f.coordinator.toneChoices { fail("Menu dismissed") }
+                f.coordinator.cancelToneChoices()
+                f.context.connect()
+            }
+            drain()
+            assertTrue(f.context.requests.isNotEmpty())
+            assertFalse(f.context.requests.any { it.data.getBoolean(ToneChoice.PROBE) })
+        }
+    }
+
+    @Test fun pendingProbeSurvivesReconnectAndCaretRefreshButIgnoresEarlierReplies() {
+        Fixture(true).use { f ->
+            var replies = 0
+            main {
+                f.start()
+                PinyinSettings.setScheme(f.prefs, PinyinScheme.TERRA)
+                f.controller.input("ma")
+                f.context.connect()
+                f.coordinator.toneChoices { replies++ }
+            }
+            drain()
+            main {
+                val (connection, component) = f.context.bindings.single()
+                connection.onServiceDisconnected(component)
+                f.context.connect()
+                assertTrue(f.controller.moveCaret(-1))
+            }
+            drain()
+            val probes = f.context.requests.filter { it.data.getBoolean(ToneChoice.PROBE) }
+            assertEquals(3, probes.size)
+            main { probes.dropLast(1).forEach(::replyWithTone) }
+            drain()
+            assertEquals(0, replies)
+            main { replyWithTone(probes.last()) }
+            drain()
+            assertEquals(1, replies)
+        }
+    }
+
+    private fun replyWithTone(request: Request) {
+        request.reply.send(Message.obtain(null, 1).apply {
+            data = Bundle().apply {
+                putBundle("ˇ", ToneChoice("ma", listOf(Candidate("馬", "繁"))).toBundle())
+            }
+        })
+    }
+
+    @Test fun lateToneProbeCannotChangeAnEditedComposition() {
+        Fixture(true).use { f ->
+            var replies = 0
+            main {
+                f.start()
+                PinyinSettings.setScheme(f.prefs, PinyinScheme.TERRA)
+                f.controller.input("maˇ")
+                f.context.connect()
+                f.coordinator.toneChoices { replies++ }
+            }
+            drain()
+            val probe = f.context.requests.single { it.data.getBoolean(ToneChoice.PROBE) }
+            main {
+                f.controller.backspace()
+                probe.reply.send(Message.obtain(null, 1).apply {
+                    data = Bundle().apply {
+                        putBundle("ˋ", ToneChoice("maˋ", listOf(Candidate("罵", "繁"))).toBundle())
+                    }
+                })
+            }
+            drain()
+            main {
+                assertEquals(0, replies)
+                assertEquals("ma", f.controller.raw)
+                assertEquals("前ma後", f.editor.text.toString())
+                assertFalse(f.controller.replaceTone("maˇ", "maˋ"))
+            }
         }
     }
 
     @Test fun spellingChangesNeverEnableDisabledChineseAndUnchangedSettingsDoNotInvalidate() {
         Fixture(true).use { f ->
-            main { f.start(chinese = false); f.controller.input("ma<") }
+            main { f.start(chinese = false); f.controller.input("maˇ") }
             val before = f.context.requests.size
             var revision = 0L
             main {
@@ -121,7 +229,7 @@ class PinyinPolicySwitchTest {
                 revision = f.controller.revision
                 assertTrue(f.prefs.edit().putString(PinyinSettings.KEY_SCHEME, PinyinScheme.TERRA.schemaId).commit())
                 assertEquals(revision, f.controller.revision)
-                assertEquals("ma<", f.controller.raw)
+                assertEquals("maˇ", f.controller.raw)
                 assertTrue(f.controller.candidates.isEmpty())
                 assertTrue(f.context.bindings.isEmpty())
             }

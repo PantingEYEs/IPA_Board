@@ -571,11 +571,12 @@ class ImeChromeView(
         }
     }
 
+    internal fun candidateTitle() = if (candidates.isEmpty()) "Candidates" else "Candidates (${candidates.size})"
+
     private fun renderCandidates() {
         val snapshot = candidates.toList()
         val generation = revision
-        val title = if (snapshot.isEmpty()) "Candidates" else "Candidates (${snapshot.size})"
-        showContent(title, candidateGridContent(snapshot) { candidate ->
+        showContent(candidateTitle(), candidateGridContent(snapshot) { candidate ->
             onCandidate(candidate, generation)
         })
     }

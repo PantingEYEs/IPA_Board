@@ -159,8 +159,8 @@ class RimeUpstreamRuntimeTest {
         return Result(encoded, status, rows)
     }
 
-    private fun pinyin(fixture: OwnedResources, scheme: PinyinScheme, raw: String, alternatives: Boolean = false): Result =
-        query(fixture, scheme.schemaId, requireNotNull(RimePinyinInput(scheme, alternatives).encode(raw)))
+    private fun pinyin(fixture: OwnedResources, scheme: PinyinScheme, raw: String): Result =
+        query(fixture, scheme.schemaId, requireNotNull(RimePinyinInput(scheme).encode(raw)))
 
     private fun zhuyin(fixture: OwnedResources, raw: String): Result =
         query(fixture, "bopomofo", requireNotNull(ZhuyinInput.encode(raw)))
@@ -198,17 +198,15 @@ class RimeUpstreamRuntimeTest {
             assertTrue("Luna greeting for synthetic spelling", "你好" in pinyin(fixture, PinyinScheme.LUNA, raw).fullTexts())
     }
 
-    @Test fun terraRespectsFourTonesAndAcceptsOmittedTonesAndAliases() = withResources { fixture ->
-        val tones = linkedMapOf("ma-" to "媽", "ma/" to "麻", "ma<" to "馬", "ma\\" to "罵")
+    @Test fun terraRespectsFourTonesAndAcceptsOmittedTones() = withResources { fixture ->
+        val tones = linkedMapOf("maˉ" to "媽", "maˊ" to "麻", "maˇ" to "馬", "maˋ" to "罵")
         tones.forEach { (raw, expected) ->
             val texts = pinyin(fixture, PinyinScheme.TERRA, raw).fullTexts()
             assertTrue("Terra compatible tone", expected in texts)
             assertTrue("Terra must exclude incompatible single-tone readings", (tones.values - expected).none { it in texts })
         }
-        for (raw in listOf("nihao", "ni'hao", "ni<hao<", "ni<'hao<", "NI<HAO<", "ni<hao"))
+        for (raw in listOf("nihao", "ni'hao", "niˇhaoˇ", "niˇ'haoˇ", "NIˇHAOˇ", "niˇhao"))
             assertTrue("Terra greeting", "你好" in pinyin(fixture, PinyinScheme.TERRA, raw).fullTexts())
-        for ((raw, expected) in mapOf("ma;" to "媽", "ma," to "馬", "ma." to "罵"))
-            assertTrue(expected in pinyin(fixture, PinyinScheme.TERRA, raw, alternatives = true).fullTexts())
     }
 
     @Test fun bopomofoHandlesTonesNeutralOrderAndRejectsLeadingTone() = withResources { fixture ->
@@ -241,14 +239,14 @@ class RimeUpstreamRuntimeTest {
     }
 
     @Test fun partialRangesPreserveTheExactSuffixAndExistingMixedTextBuilder() = withResources { fixture ->
-        val raw = "ni<hao<shi\\jie\\"
+        val raw = "niˇhaoˇshiˋjieˋ"
         val response = pinyin(fixture, PinyinScheme.TERRA, raw)
         val partial = requireNotNull(response.rows.firstOrNull {
             it.text == "你好" && it.startByte == it.prefixEndByte && it.endByte + it.committedInputBytes < raw.length
         }) { "Expected a real partial greeting" }
         val consumed = partial.endByte + partial.committedInputBytes
-        assertEquals("ni<hao<".length, consumed)
-        assertEquals("shi\\jie\\", raw.drop(consumed))
+        assertEquals("niˇhaoˇ".length, consumed)
+        assertEquals("shiˋjieˋ", raw.drop(consumed))
         assertEquals(response.encoded.take(consumed), RimePinyinInput(PinyinScheme.TERRA).encode(raw.take(consumed)))
         assertTrue(response.fullTexts().isNotEmpty())
 
@@ -268,7 +266,7 @@ class RimeUpstreamRuntimeTest {
                     }
             }
         }
-        val mixed = MixedCompositionCandidates.query(adapter, "前😀ni<hao<123!", "", "", false)
+        val mixed = MixedCompositionCandidates.query(adapter, "前😀niˇhaoˇ123!", "", "", false)
         assertTrue(mixed.any { it.text == "前😀你好123!" })
         assertTrue(mixed.all { it.text.startsWith("前😀") && it.text.endsWith("123!") })
     }
@@ -290,7 +288,7 @@ class RimeUpstreamRuntimeTest {
         assertTrue(baseline.isNotEmpty())
         assertEquals(1, query(fixture, "luna_pinyin", "nihao", 1).rows.size)
         query(fixture, "luna_pinyin", "nihaozzz")
-        pinyin(fixture, PinyinScheme.TERRA, "ma<")
+        pinyin(fixture, PinyinScheme.TERRA, "maˇ")
         zhuyin(fixture, "ㄋㄧˇㄏㄠˇ")
         repeat(3) { assertEquals(baseline, query(fixture, "luna_pinyin", "nihao").rows) }
         val unknown = query(fixture, "luna_pinyin", "?")
@@ -326,7 +324,7 @@ class RimeUpstreamRuntimeTest {
         fixture.start()
         assertTrue(fixture.handle != old)
         expectState("IPA_RIME_INVALID_HANDLE") { RimeNative.convert(old, utf8("漢語"), 0) }
-        assertTrue("你好" in pinyin(fixture, PinyinScheme.TERRA, "ni<hao<").fullTexts())
+        assertTrue("你好" in pinyin(fixture, PinyinScheme.TERRA, "niˇhaoˇ").fullTexts())
     }
 
     @Test fun missingLunaResourcesDoNotPreventTerraOrBopomofo() = withResources(
@@ -335,7 +333,7 @@ class RimeUpstreamRuntimeTest {
     ) { fixture ->
         assertFalse(fixture.shared.walkTopDown().any { it.name.startsWith("luna_") })
         expectState("IPA_RIME_SCHEMA_UNAVAILABLE") { query(fixture, "luna_pinyin", "nihao") }
-        assertTrue("你好" in pinyin(fixture, PinyinScheme.TERRA, "ni<hao<").fullTexts())
+        assertTrue("你好" in pinyin(fixture, PinyinScheme.TERRA, "niˇhaoˇ").fullTexts())
         assertTrue("你好" in zhuyin(fixture, "ㄋㄧˇㄏㄠˇ").fullTexts())
     }
 
@@ -364,7 +362,7 @@ class RimeUpstreamRuntimeTest {
         repeat(3) {
             pinyin(fixture, PinyinScheme.LUNA, "nihao")
             query(fixture, "luna_pinyin", "nihao ") // Exercise a real native auto-commit path.
-            pinyin(fixture, PinyinScheme.TERRA, "ni<hao<")
+            pinyin(fixture, PinyinScheme.TERRA, "niˇhaoˇ")
             query(fixture, "terra_pinyin", "ni<hao< ")
             zhuyin(fixture, "ㄋㄧˇㄏㄠˇ")
         }
@@ -379,7 +377,7 @@ class RimeUpstreamRuntimeTest {
     @Test fun concurrentQueriesAndConversionsShareOneOwnerWithoutCrossTalk() = withResources { fixture ->
         // Warm both sessions first so this exercises overlapping calls, not schema deployment.
         assertTrue("你好" in pinyin(fixture, PinyinScheme.LUNA, "nihao").fullTexts())
-        assertTrue("馬" in pinyin(fixture, PinyinScheme.TERRA, "ma<").fullTexts())
+        assertTrue("馬" in pinyin(fixture, PinyinScheme.TERRA, "maˇ").fullTexts())
         val start = CountDownLatch(1)
         val workers = Executors.newFixedThreadPool(3)
         try {
@@ -395,7 +393,7 @@ class RimeUpstreamRuntimeTest {
                                 assertFalse("Terra input must not leak into Luna", "馬" in texts)
                             }
                             1 -> {
-                                val texts = pinyin(fixture, PinyinScheme.TERRA, "ma<").fullTexts()
+                                val texts = pinyin(fixture, PinyinScheme.TERRA, "maˇ").fullTexts()
                                 assertTrue("Terra query must retain its own input", "馬" in texts)
                                 assertTrue("Tone filtering must survive concurrent calls", listOf("媽", "麻", "罵", "你好").none { it in texts })
                             }
@@ -422,7 +420,7 @@ class RimeUpstreamRuntimeTest {
                 workers.awaitTermination(60, TimeUnit.SECONDS))
         }
         assertTrue("你好" in pinyin(fixture, PinyinScheme.LUNA, "nihao").fullTexts())
-        assertTrue("馬" in pinyin(fixture, PinyinScheme.TERRA, "ma<").fullTexts())
+        assertTrue("馬" in pinyin(fixture, PinyinScheme.TERRA, "maˇ").fullTexts())
         evidence(JSONObject().put("kind", "concurrency").put("workers", 3)
             .put("iterations_per_worker", 6).put("native_calls", 24).put("all_workers_joined", true))
     }

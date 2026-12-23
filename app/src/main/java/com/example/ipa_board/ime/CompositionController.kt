@@ -22,6 +22,7 @@ class CompositionController(
     val displayText: String get() = raw
     val displayCaret: Int get() = caret.coerceIn(0, raw.length)
     var revision = 0L; private set
+    internal var engineCandidates = emptyList<Candidate>(); private set
     var candidates = emptyList<Candidate>(); private set
     var beforeCursor = ""; private set
     var afterCursor = ""; private set
@@ -260,7 +261,8 @@ class CompositionController(
     }
     fun acceptResults(id: Long, result: List<Candidate>) {
         if (active && id == revision) {
-            candidates = result.filter { if (raw.isEmpty()) it.kind == CandidateKind.PREDICTION else it.kind != CandidateKind.PREDICTION }
+            engineCandidates = result.filter { if (raw.isEmpty()) it.kind == CandidateKind.PREDICTION else it.kind != CandidateKind.PREDICTION }
+            candidates = engineCandidates
             changed()
         }
     }
@@ -330,6 +332,17 @@ class CompositionController(
         val committed = commit(candidate.text + suffix)
         return SpaceResult(committed, insertedSpace = committed && suffix.isNotEmpty())
     }
+    /** A Status selection can change an existing mark without moving the editing caret. */
+    internal fun replaceTone(expected: String, replacement: String): Boolean {
+        if (!active || editorWritesBlocked || raw != expected || raw.length != replacement.length ||
+            !validateDeferredTarget()) return false
+        if (raw != replacement) {
+            raw = replacement
+            refreshComposition()
+        }
+        return raw == replacement
+    }
+
     fun replaceRaw(newRaw: String) {
         if (editorWritesBlocked) return
         if (!validateDeferredTarget()) return
@@ -543,6 +556,7 @@ class CompositionController(
         return (if (precedingPending.isNotEmpty() && text.endsWith(precedingPending)) text.dropLast(precedingPending.length) else text).takeLast(256)
     }
     private fun request() {
+        engineCandidates = emptyList()
         val context = readContext()
         beforeCursor = context.first; afterCursor = context.second
         query(revision, raw)

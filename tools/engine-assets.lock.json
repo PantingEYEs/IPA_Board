@@ -900,6 +900,18 @@
       "path": "app/src/main/assets/licenses/latinime-upstream/SOURCE.txt",
       "sha256": "c2023e6756df7723efb8cf39cf1d90a0936c777f0e9b458cbfe597537ca7a2ff",
       "bytes": 648
+    },
+    {
+      "path": "app/src/main/assets/han-filters.bin",
+      "sha256": "5a894866a175fa4a28d18ee33dfae84951b4f5d93cc9732df642f5a996c3f5f6",
+      "bytes": 930852,
+      "source": "Unicode 17.0.0; tools/build_han_filters.py"
+    },
+    {
+      "path": "app/src/main/assets/licenses/Unicode-Unihan-LICENSE.txt",
+      "sha256": "1a6e6f391d5a81ccd7ed3a57c43f86a36f33e6039df870aeadd0ec95b764451b",
+      "bytes": 2128,
+      "source": "Unicode 17.0.0; tools/build_han_filters.py"
     }
   ],
   "sourceBuilds": [

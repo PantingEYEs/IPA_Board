@@ -3,10 +3,10 @@ package com.example.ipa_board.ime
 import java.util.Locale
 
 /** Each registered spelling owns its syntax; the shared Rime runtime only receives encoded keys. */
-internal class RimePinyinInput(scheme: PinyinScheme, alternativeTones: Boolean = false) {
+internal class RimePinyinInput(scheme: PinyinScheme) {
     private val spelling: Spelling = when (scheme) {
         PinyinScheme.LUNA -> LunaSpelling
-        PinyinScheme.TERRA -> TerraSpelling(alternativeTones)
+        PinyinScheme.TERRA -> TerraSpelling
     }
     val segmentPattern: Regex get() = spelling.segmentPattern
     fun encode(raw: String): String? = spelling.encode(raw)
@@ -25,18 +25,45 @@ internal class RimePinyinInput(scheme: PinyinScheme, alternativeTones: Boolean =
         }?.lowercase(Locale.ROOT)
     }
 
-    private class TerraSpelling(alternatives: Boolean) : Spelling {
-        private val tones = if (alternatives) "-/<\\;,." else "-/<\\"
-        private val tone = "[${Regex.escape(tones)}]"
-        // The native dictionary/algebra resolves syllables and abbreviations. Here a tone must
-        // follow letters exactly once; the original spelling remains one-to-one ASCII input.
-        private val syllables = "[A-Za-z]+(?:$tone[A-Za-z]+)*$tone?"
-        private val expression = "$syllables(?:'$syllables)*'?"
-        private val whole = Regex(expression)
-        override val segmentPattern = Regex(
-            "(?<![A-Za-z@:/\\\\.])$expression" +
-                "(?![A-Za-z${Regex.escape(tones)}]|[.:@][A-Za-z/])"
-        )
-        override fun encode(raw: String): String? = raw.takeIf(whole::matches)?.lowercase(Locale.ROOT)
+    private object TerraSpelling : Spelling {
+        // Keep malformed runs intact so a misplaced mark can't silently move to a neighbour.
+        override val segmentPattern = Regex("˙?[A-Za-z][A-Za-zˉˊˇˋ˙']*")
+        override fun encode(raw: String): String? = TerraTone.encode(raw)
+    }
+}
+
+/** Only the native spelling sees ASCII tone keys. Each key still occupies one input offset. */
+internal object TerraTone {
+    const val MARKS = "ˉˊˇˋ˙"
+    private const val KEYS = "-/<\\;"
+    private fun Char.roman() = this in 'a'..'z' || this in 'A'..'Z'
+
+    fun encode(raw: String): String? {
+        if (raw.isEmpty()) return null
+        val keys = StringBuilder(raw.length)
+        var i = 0
+        while (i < raw.length) {
+            val leading = raw[i] == '˙'
+            if (leading) i++
+            if (i == raw.length || !raw[i].roman()) return null
+            while (i < raw.length && raw[i].roman()) keys.append(raw[i++].lowercaseChar())
+            if (leading) keys.append(';')
+            else if (i < raw.length && raw[i] in MARKS) keys.append(KEYS[MARKS.indexOf(raw[i++])])
+            if (i < raw.length && raw[i] == '\'') keys.append(raw[i++])
+        }
+        return keys.toString()
+    }
+
+    /** Return the query spelling and the visible spelling. Only an existing mark is edited. */
+    fun retone(raw: String, tone: Char): Pair<String, String> {
+        require(tone in MARKS)
+        val body = raw.removeSuffix("'")
+        val tail = raw.substring(body.length)
+        val last = body.indexOfLast { !it.roman() }
+        val marked = last >= 0 && (last == body.lastIndex || body[last] == '˙' &&
+            (last == 0 || !body[last - 1].roman()))
+        val base = if (marked) body.removeRange(last, last + 1) else body
+        val query = base + tone + tail
+        return query to if (!marked || body[last] == tone) raw else query
     }
 }

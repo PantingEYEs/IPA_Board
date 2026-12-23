@@ -1,53 +1,64 @@
 package com.example.ipa_board
 
-import com.example.ipa_board.ime.PinyinScheme
-import com.example.ipa_board.ime.RimePinyinInput
+import com.example.ipa_board.ime.*
 import org.junit.Assert.*
 import org.junit.Test
 
 class RimePinyinInputTest {
-    @Test fun terraAcceptsTonesOmissionsApostrophesAndCaseWithoutChangingRawOffsets() {
-        val spelling = RimePinyinInput(PinyinScheme.TERRA)
-        for (raw in listOf("ma-", "ma/", "ma<", "ma\\", "ni<hao<", "nihao", "ni'hao", "ni<'hao<", "ni<'", "NI<HAO<", "h<")) {
-            val encoded = requireNotNull(spelling.encode(raw)) { raw }
-            assertEquals(raw.lowercase(java.util.Locale.ROOT), encoded)
-            assertEquals(raw.length, encoded.length)
-        }
-    }
+    private val terra = RimePinyinInput(PinyinScheme.TERRA)
 
-    @Test fun onlyTheSelectedSchemaAndExplicitAlternativeOptionAcceptToneAliases() {
-        val primary = RimePinyinInput(PinyinScheme.TERRA)
-        val alternative = RimePinyinInput(PinyinScheme.TERRA, true)
-        val luna = RimePinyinInput(PinyinScheme.LUNA, true)
-        for (raw in listOf("ma;", "ma,", "ma.")) {
-            assertFalse(primary.accepts(raw))
-            assertEquals(raw, alternative.encode(raw))
+    @Test fun unicodeMarksAreNativeKeysOnlyInsideTerra() {
+        val luna = RimePinyinInput(PinyinScheme.LUNA)
+        for ((raw, encoded) in mapOf("maˉ" to "ma-", "maˊ" to "ma/", "maˇ" to "ma<", "maˋ" to "ma\\",
+            "ma˙" to "ma;", "˙ma" to "ma;", "NIˇHAOˇ" to "ni<hao<", "niˇ'haoˇ" to "ni<'hao<",
+            "niˇ˙ma" to "ni<ma;", "niˇ'" to "ni<'", "hˇ" to "h<")) {
+            assertEquals(encoded, terra.encode(raw))
+            assertEquals(raw.length, encoded.length)
             assertFalse(luna.accepts(raw))
         }
-        assertFalse(alternative.accepts("ma>"))
-        for (raw in listOf("ma-", "ma/", "ma<", "ma\\")) assertFalse(luna.accepts(raw))
         for (raw in listOf("", "ni'hao", "'nihao", "nihao'", "ni''hao")) assertTrue(luna.accepts(raw))
+        for (mark in "-/<\\;,.>") assertFalse(terra.accepts("ma$mark"))
     }
 
-    @Test fun invalidTonePositionsAndUnrelatedCharactersAreNeverNativeSpelling() {
-        val spelling = RimePinyinInput(PinyinScheme.TERRA)
-        for (raw in listOf("", "-", "/", "<", "\\", "/hao", "hao<<", "hao-/", "ni3hao3", "1/2", "3-2", "nǐhǎo", "ü", "a:b", "你好")) {
-            assertNull(raw, spelling.encode(raw))
-        }
+    @Test fun rejectInvalidTonePositionsAndUnrelatedCharacters() {
+        for (raw in listOf("", "˙", "ˇhao", "haoˇˇ", "haoˉˊ", "˙maˋ", "ni3hao3", "1/2", "3-2", "nǐhǎo", "ü", "a:b", "你好"))
+            assertNull(raw, terra.encode(raw))
     }
 
-    @Test fun mixedSegmentsKeepToneKeysTogetherAndLeaveSurroundingLiteralsUntouched() {
-        val spelling = RimePinyinInput(PinyinScheme.TERRA)
-        val raw = "中文😀ni<hao<123!"
-        val match = spelling.segmentPattern.findAll(raw).single()
-        assertEquals("ni<hao<", match.value)
-        assertEquals("中文😀", raw.take(match.range.first))
-        assertEquals("123!", raw.substring(match.range.last + 1))
-        assertEquals(listOf("hao"), spelling.segmentPattern.findAll("hao,").map { it.value }.toList())
-        assertEquals(listOf("hao,"), RimePinyinInput(PinyinScheme.TERRA, true).segmentPattern.findAll("hao,").map { it.value }.toList())
-        assertTrue(spelling.segmentPattern.findAll("hao<<").none())
-        for (literal in listOf("https://example.com/path", "person@example.com", "1/2", "3-2")) {
-            assertTrue(literal, spelling.segmentPattern.findAll(literal).none())
-        }
+    @Test fun mixedSegmentsTreatAddressesAsOrdinaryText() {
+        fun parts(raw: String) = terra.segmentPattern.findAll(raw).map { it.value }.toList()
+        assertEquals(listOf("niˇhaoˇ"), parts("中文😀niˇhaoˇ123!"))
+        for (raw in listOf("ni//hao", "ni.hao", "ni,hao", "ni/hao"))
+            assertEquals(listOf("ni", "hao"), parts(raw))
+        for (mark in "-/<\\;,.") assertEquals(listOf("nihao"), parts(mark + "nihao"))
+        assertEquals(listOf("https", "example", "com", "path"), parts("https://example.com/path"))
+        assertEquals(listOf("person", "example", "com"), parts("person@example.com"))
+        assertEquals(listOf("usr", "bin"), parts("/usr/bin"))
+        assertEquals(listOf("server", "share"), parts("//server/share"))
+        assertEquals(listOf("www", "example", "com"), parts("www.example.com"))
+        assertEquals(listOf("C", "path", "file"), parts("C:\\path\\file"))
+        for (literal in listOf("1/2", "3-2")) assertTrue(literal, parts(literal).isEmpty())
+    }
+
+    @Test fun retoneChangesOnlyAnExplicitFinalMark() {
+        assertEquals("niˇhaoˋ" to "niˇhao", TerraTone.retone("niˇhao", 'ˋ'))
+        assertEquals("niˇhaoˋ" to "niˇhaoˋ", TerraTone.retone("niˇhaoˇ", 'ˋ'))
+        assertEquals("niˇ'maˋ'" to "niˇ'maˋ'", TerraTone.retone("niˇ'˙ma'", 'ˋ'))
+        assertEquals("ma˙maˋ" to "ma˙ma", TerraTone.retone("ma˙ma", 'ˋ'))
+        assertEquals("ma˙" to "˙ma", TerraTone.retone("˙ma", '˙'))
+    }
+
+    @Test fun toneMenuRequiresExplicitPageConversionAndLiveTerra() {
+        val policy = EngineQueryPolicy(pinyinScheme = PinyinScheme.TERRA)
+        val feature = EngineFeature.CHINESE_CONVERSION
+        val bound = PageEngineBinding(mapOf(feature.key to true))
+        fun tone(page: String?, binding: PageEngineBinding?, raw: String, p: EngineQueryPolicy) =
+            FilterScope.available(page, binding, raw, p)?.takeIf { CandidateFilter.TONE in it.kinds }
+        assertNotNull(tone("page", bound, "ma", policy))
+        assertNull(tone("page", null, "ma", policy))
+        assertNull(tone("page", PageEngineBinding(mapOf(EngineFeature.CHINESE_PREDICTION.key to true)), "ma", policy))
+        assertNull(tone("page", bound, "ma", EngineQueryPolicy()))
+        assertNull(tone("page", bound, "ma", EngineQueryPolicy(mapOf(feature to false), PinyinScheme.TERRA)))
+        assertNull(tone("page", bound, "ㄇㄚ", policy))
     }
 }

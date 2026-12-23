@@ -14,6 +14,8 @@ class EngineCoordinator(private val context: Context, private val changed: (Long
     private var closed = false
     private var started = false
     private var requestId = 0L
+    // Keep at most one open menu waiting through a cold bind or reconnect.
+    private var pendingTones: ((Map<Char, ToneChoice>) -> Unit)? = null
     // TIMING PROBE: test-owned observer; detached by close(), never enabled by app settings.
     internal var timing: CandidateTiming? = null
     // The composing owner advances its selection generation while preserving text and caret.
@@ -27,7 +29,8 @@ class EngineCoordinator(private val context: Context, private val changed: (Long
     }
     private val preferences = ContextRankingSettings.preferences(context)
     private var ipaGeneration = readIpaGeneration()
-    private var policy = EngineSettings.snapshot(preferences)
+    internal var policy = EngineSettings.snapshot(preferences)
+        private set
     private val preferenceListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == DebugDiagnosticsSettings.KEY_ENABLED && !closed) {
             // DIAGNOSTICS: update every live worker, including one with no current query.
@@ -47,8 +50,8 @@ class EngineCoordinator(private val context: Context, private val changed: (Long
             // A single remote-mode transaction changes many keys. Each callback sees the
             // complete policy; apply it once rather than restarting queries for every key.
             if (policy != nextPolicy) {
-                val spellingChanged = policy.pinyinScheme != nextPolicy.pinyinScheme ||
-                    policy.terraAlternativeTones != nextPolicy.terraAlternativeTones
+                val spellingChanged = policy.pinyinScheme != nextPolicy.pinyinScheme
+                cancelToneChoices()
                 policy = nextPolicy
                 semantic.preferenceChanged()
                 syncBindings()
@@ -83,6 +86,7 @@ class EngineCoordinator(private val context: Context, private val changed: (Long
         }
     }
     fun query(nextRevision: Long, value: String, contextBeforeCursor: String = "", contextAfterCursor: String = "") {
+        if (raw != value) cancelToneChoices()
         requestId++
         queryStartedNs = if (timing != null) CandidateTiming.now() else 0L
         revision = nextRevision; raw = value; beforeCursor = contextBeforeCursor.takeLast(256); afterCursor = contextAfterCursor.take(256)
@@ -90,8 +94,49 @@ class EngineCoordinator(private val context: Context, private val changed: (Long
         clients.forEach { it.items = emptyList(); it.send() }
         publish()
     }
+    // Filter before deduplication: identical text can have different origins and English kinds.
+    internal fun filterSource(language: String, expectedRaw: String): List<Candidate> =
+        if (closed || raw != expectedRaw) emptyList() else clients.first { it.label == language }.items
+
+    internal fun toneChoices(callback: (Map<Char, ToneChoice>) -> Unit) {
+        if (closed || raw.isEmpty() || policy.pinyinScheme != PinyinScheme.TERRA ||
+            !policy.enabled(EngineFeature.CHINESE_CONVERSION)) return
+        pendingTones = callback
+        val client = clients.first { it.label == "ZH" }
+        if (started && !client.bound) client.bind()
+        else client.remote?.let { sendToneChoices(client, it) }
+    }
+
+    internal fun cancelToneChoices() { pendingTones = null }
+
+    private fun sendToneChoices(client: Client, target: Messenger) {
+        val callback = pendingTones ?: return
+        val generation = requestId
+        val receiver = Messenger(Handler(Looper.getMainLooper()) { reply ->
+            if (!closed && pendingTones === callback && client.remote === target && requestId == generation) {
+                pendingTones = null
+                if (!reply.data.containsKey("error")) callback(ToneChoice.read(reply.data, raw))
+            }
+            true
+        })
+        try {
+            target.send(Message.obtain(null, 1).apply {
+                replyTo = receiver
+                data = Bundle().apply {
+                    putBoolean(ToneChoice.PROBE, true)
+                    putString("raw", raw)
+                    policy.writeTo(this)
+                    DebugDiagnosticsSettings.writeTo(this, preferences)
+                }
+            })
+        } catch (_: RemoteException) {
+            AppDiagnostics.signal(DiagnosticComponent.RIME, DiagnosticStage.SEND, DiagnosticKind.IPC)
+        }
+    }
+
     fun suspendSemantic() { semantic.release() }
     fun close() {
+        cancelToneChoices()
         closed = true; semantic.release(); preferences.unregisterOnSharedPreferenceChangeListener(preferenceListener)
         clients.forEach { it.unbind() }
         runtimeListeners.clear()
@@ -242,7 +287,11 @@ class EngineCoordinator(private val context: Context, private val changed: (Long
                     DebugDiagnosticsSettings.writeTo(this, preferences)
                     putString("beforeCursor", beforeCursor); putString("afterCursor", afterCursor)
                 }
-            }) } catch (_: RemoteException) {
+            })
+                // The worker coalesces ordinary requests. Queue the menu after the latest one,
+                // including onServiceConnected and same-text caret/context refreshes.
+                if (label == "ZH") sendToneChoices(this, target)
+            } catch (_: RemoteException) {
                 // DIAGNOSTICS: publish delivery failures immediately instead of staying Loading.
                 remote = null
                 unavailable(AppDiagnostics.signal(component, DiagnosticStage.SEND, DiagnosticKind.IPC))

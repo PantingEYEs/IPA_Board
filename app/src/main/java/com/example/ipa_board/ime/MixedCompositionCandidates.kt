@@ -20,7 +20,11 @@ internal object MixedCompositionCandidates {
         if (engine.acceptsInput(raw))
             return engine.query(raw, beforeCursor, afterCursor)
 
-        val segments = engine.segmentPattern.findAll(raw).toList().takeLast(MAX_QUERIED_SEGMENTS).map { match ->
+        return combine(raw, segments(engine, raw, beforeCursor, afterCursor))
+    }
+
+    private fun segments(engine: QueryEngine, raw: String, beforeCursor: String, afterCursor: String) =
+        engine.segmentPattern.findAll(raw).toList().takeLast(MAX_QUERIED_SEGMENTS).map { match ->
             val start = match.range.first
             val end = match.range.last + 1
             Segment(start, end, engine.query(match.value,
@@ -28,11 +32,41 @@ internal object MixedCompositionCandidates {
                 (raw.substring(end) + afterCursor).take(256))
                 .filter { it.text.isNotBlank() && it.text.length <= 1000 && it.rank >= 0 && it.kind != CandidateKind.PREDICTION && it.consumption == null })
         }
+
+    /** Only called on demand, in the Rime worker. Pin the target before testing any tone. */
+    fun tones(engine: QueryEngine, raw: String, policy: EngineQueryPolicy): Map<Char, ToneChoice> {
+        if (raw.length !in 1..MAX_COMPOSITION_LENGTH || policy.pinyinScheme != PinyinScheme.TERRA ||
+            !policy.enabled(EngineFeature.CHINESE_CONVERSION)) return emptyMap()
+        val whole = engine.acceptsInput(raw)
+        if (!whole && !policy.enabled(EngineFeature.SEGMENTATION)) return emptyMap()
+        val parts = if (whole) listOf(Segment(0, raw.length, engine.query(raw).filter { it.consumption == null }))
+            else segments(engine, raw, "", "")
+        val target = parts.lastOrNull { it.candidates.isNotEmpty() &&
+            TerraTone.encode(raw.substring(it.start, it.end)) != null } ?: return emptyMap()
+        val original = raw.substring(target.start, target.end)
+        return buildMap {
+            for (mark in TerraTone.MARKS) {
+                val (spelling, visible) = TerraTone.retone(original, mark)
+                val matches = engine.query(spelling).filter { it.consumption == null }
+                if (matches.isEmpty()) continue
+                val rows = if (whole) matches else combine(raw, parts.map {
+                    if (it === target) target.copy(candidates = matches) else it
+                }, matches.map { it.language }.toSet())
+                val edited = raw.replaceRange(target.start, target.end, visible)
+                val ranked = if (policy.enabled(EngineFeature.RANKING)) CandidateRanker.merge(edited, rows)
+                    else CandidateRanker.unranked(rows)
+                if (ranked.isNotEmpty()) put(mark, ToneChoice(edited, ranked))
+            }
+        }
+    }
+
+    private fun combine(raw: String, segments: List<Segment>, requiredLanguages: Set<String>? = null): List<Candidate> {
         if (segments.isEmpty()) return emptyList()
 
         val results = mutableListOf<Candidate>()
         // Rime provides both Chinese forms. Never combine a simplified fragment with a traditional one.
         for (language in segments.flatMap { it.candidates.map { candidate -> candidate.language } }.distinct()) {
+            if (requiredLanguages != null && language !in requiredLanguages) continue
             var beam = listOf(Partial())
             var offset = 0
             for (segment in segments) {

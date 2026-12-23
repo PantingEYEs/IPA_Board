@@ -58,7 +58,7 @@ Shift 第一次点击启用临时大写（`Shift •`），再次点击锁定大
 
 主页 **Engine → Engine Management** 提供各项输入能力的独立开关和关闭后的回退说明；全部候选引擎关闭时仍可原样上屏。展开类目会尝试并列显示当前版本与官方最新来源信息；Rime/OpenCC 区分官方运行库、兼容数据与 IPA_Engine chinese 构建，源码分支最新提交不表示可安装更新；Mozc 显示 Google 源码修订与配套 OSS 数据版本，E5 区分模型、ONNX Runtime 主库与 Extensions 源码构建信息。现有 Rime、Mozc、LatinIME 与 E5 暂不提供手动替换。
 
-**Syllable Engines → Rime → Pinyin scheme** 可选择朙月拼音或地球拼音（Terra Pinyin）；当前默认仍为朙月拼音。地球拼音用音节末尾的 `-`、`/`、`<`、`\` 输入一至四声，例如 `ni<hao<`，也可省略声调。可选的 `;`、`,`、`.` 声调替代键默认关闭，开启后会影响中文候选对这些标点的解释。切换方案或替代键保留待输入原文和光标，只更新候选；配置独立于页级引擎绑定及 Remote Keyboard Mode。地球拼音和注音不依赖朙月拼音资源或会话，所选方案失败时不自动改用其他方案；详见 [地球拼音](docs/terra-pinyin.md)。
+**Syllable Engines → Rime → Pinyin scheme** 可选择朙月拼音（默认）或地球拼音。地球拼音可省略声调，也可用 ˉ、ˊ、ˇ、ˋ、˙ 直接标调，例如 `niˇhaoˇ`。ASCII 标点不再标调，单引号仍可分隔音节。展开候选页后，点 Status 的 **Filters** 可按当前页明确绑定并开启的引擎筛选。中文支持简繁、首个汉字的笔顺／部首／总笔画，日文支持假名和含汉字分类，英文支持精确匹配、补全与纠错。地球拼音还可以用 **Tone** 筛选末音节。没有标调时只临时筛选，已有标调时直接替换该声调。详见[地球拼音](docs/terra-pinyin.md)。
 
 **IPA Engine** 已实验接入，支持 IPA → 英文、简体/繁体中文和日文词条，例如 `həˈloʊ → hello`。当前上游包仅支持 `arm64-v8a`，不提供下一词预测。进入 **Engine Management → Manage IPA engine and dictionary**，可从上游 GitHub Releases 分别更新引擎或词典；**Allow Pre-release updates** 默认关闭，开启后也检查预发布版本，关闭不会回退已安装版本。页面底部 **Word to IPA** 可离线按完整词条反查活动词典中的 IPA，按地区显示读音及 Derived 标记，不受输入法 IPA 开关限制。词典由开发侧预先编译为压缩二进制，客户端不编译、不需要更新 APK 或连接电脑。先校验文件，再用当前引擎验证兼容性，成功后切换并删除旧词典；失败时保留旧资源。输入与上下文不上传。开发侧发布格式见 [IPA 更新接口](docs/ipa-updates.md)。
 

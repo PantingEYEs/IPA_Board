@@ -33,7 +33,9 @@ abstract class EngineService : Service() {
         // TIMING PROBE: no-op unless a debug test explicitly requests timestamps.
         val timing = EngineQueryTiming.begin(this, data)
         // Coalesce pending requests. A running native call may finish, but its result is versioned.
-        work.removeCallbacksAndMessages(null)
+        // Menu probes must not evict pending ordinary input. New typing supersedes both.
+        val toneProbe = language == "ZH" && data.getBoolean(ToneChoice.PROBE)
+        if (!toneProbe) work.removeCallbacksAndMessages(null)
         work.post {
             timing?.mark("worker")
             val result = Bundle().apply { putLong("revision", data.getLong("revision")); putLong("requestId", data.getLong("requestId")) }
@@ -58,7 +60,12 @@ abstract class EngineService : Service() {
                                 it.configure(policy)
                                 val before = data.getString("beforeCursor").orEmpty().takeLast(256)
                                 val after = data.getString("afterCursor").orEmpty().take(256)
-                                if (policy.enabled(EngineFeature.SEGMENTATION))
+                                if (toneProbe) {
+                                    MixedCompositionCandidates.tones(it, raw, policy).forEach { (mark, choice) ->
+                                        result.putBundle(mark.toString(), choice.toBundle())
+                                    }
+                                    emptyList()
+                                } else if (policy.enabled(EngineFeature.SEGMENTATION))
                                     MixedCompositionCandidates.query(it, raw, before, after, supportsPrediction)
                                 else if ((raw.isEmpty() && supportsPrediction) ||
                                     (raw.length <= 64 && it.acceptsInput(raw)))
