@@ -94,6 +94,10 @@ class EngineCoordinator(private val context: Context, private val changed: (Long
         clients.forEach { it.items = emptyList(); it.send() }
         publish()
     }
+    // Filter before deduplication: identical text can have different origins and English kinds.
+    internal fun filterSource(language: String, expectedRaw: String): List<Candidate> =
+        if (closed || raw != expectedRaw) emptyList() else clients.first { it.label == language }.items
+
     internal fun toneChoices(callback: (Map<Char, ToneChoice>) -> Unit) {
         if (closed || raw.isEmpty() || policy.pinyinScheme != PinyinScheme.TERRA ||
             !policy.enabled(EngineFeature.CHINESE_CONVERSION)) return

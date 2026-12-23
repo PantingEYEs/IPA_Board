@@ -51,10 +51,10 @@ class IpaBoardService : InputMethodService() {
     private lateinit var composition: CompositionController
     private val emojiRepository by lazy { EmojiCatalogRepository.getInstance(this) }
     private val kaomojiRepository by lazy { KaomojiRepository(this) }
-    private val emojiExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
-    private val emojiHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val assetExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val assetHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var emojiRequest = 0L
-    private var emojiClosed = false
+    private var assetsClosed = false
     private var engineStatus = "Loading Dictionary"
     private var isCalcEngineEnabled = false
     private lateinit var keyboardConfiguration: Configuration
@@ -64,8 +64,11 @@ class IpaBoardService : InputMethodService() {
     private var panelBackRegistered = false
     private var filterPage: String? = null
     private var filterBinding: PageEngineBinding? = null
-    private var toneScope: ToneScope? = null
+    private var filterScope: FilterScope? = null
     private val candidateFilters = CandidateFilters()
+    private var filterMenu: CandidateFilterMenu? = null
+    private var loadingHanIndex = false
+    private var hanIndexFailed = false
     private var menuPopup: PopupWindow? = null
     private val panelBackCallback = android.window.OnBackInvokedCallback { returnFromPanel() }
     private val clipboard by lazy { getSystemService(ClipboardManager::class.java) }
@@ -282,7 +285,7 @@ class IpaBoardService : InputMethodService() {
             view.onLiteral = { if (composition.literal()) view.showPanel(ImeChromeView.Panel.KEYBOARD) }
             view.onPanel = { panel ->
                 menuPopup?.dismiss()
-                if (panel == ImeChromeView.Panel.CANDIDATES || toneScope != null) refreshCandidates()
+                if (panel == ImeChromeView.Panel.CANDIDATES || filterScope != null) refreshCandidates()
                 updatePanelBack(panel != ImeChromeView.Panel.KEYBOARD)
                 if (panel != ImeChromeView.Panel.ENGINE_DASHBOARD) closeDashboardObservation()
                 if (panel != ImeChromeView.Panel.CLIPBOARD) {
@@ -384,13 +387,13 @@ class IpaBoardService : InputMethodService() {
 
         val panel = chrome?.takeIf { it.panel == ImeChromeView.Panel.CANDIDATES }
         val scope = if (panel == null || directOnly) null
-            else ToneScope.available(filterPage, filterBinding, raw, engines.policy)
-        if (toneScope != scope) {
-            if (toneScope != null) menuPopup?.dismiss()
-            toneScope = scope
+            else FilterScope.available(filterPage, filterBinding, raw, engines.policy)
+        if (filterScope != scope) {
+            if (filterScope != null) menuPopup?.dismiss()
+            filterScope = scope
             candidateFilters.clear()
         }
-        val originals = candidateFilters.results() ?:
+        val originals = candidateFilters.results({ engines.filterSource(it, raw) }, composition.engineCandidates) ?:
             CalculatorCandidates.merge(raw, calculatorEnabled(), composition.engineCandidates, calculatorSession)
         val rules = runCatching { com.example.ipa_board.shortcuts.ReplacementSettings.load(this) }.getOrDefault(emptyList())
         val displayCandidates = com.example.ipa_board.shortcuts.ReplacementRules.append(originals, rules)
@@ -404,9 +407,19 @@ class IpaBoardService : InputMethodService() {
             panel.onStatusClick = null
             if (scope == null) panel.status.text = panel.candidateTitle()
             else {
-                val mark = candidateFilters.value(CandidateFilter.TONE).orEmpty()
-                panel.status.text = getString(R.string.terra_tone_title) + (if (mark.isEmpty()) "" else " $mark") + " ▾"
-                panel.onStatusClick = { showToneMenu(panel, scope) }
+                val selected = scope.kinds.mapNotNull { kind ->
+                    candidateFilters.value(kind)?.let { value ->
+                        when (kind) {
+                            CandidateFilter.TONE -> getString(R.string.terra_tone_title) + " $value"
+                            CandidateFilter.STROKE -> HanFilterIndex.symbols(value)
+                            CandidateFilter.ENGLISH -> value.lowercase().replaceFirstChar { it.uppercase() }
+                            else -> value
+                        }
+                    }
+                }
+                panel.status.text = selected.joinToString(" ").ifEmpty { "Filters" } + " ▾"
+                panel.onStatusClick = { showFilterMenu(panel, scope) }
+                filterMenu?.refresh(hanIndexFailed)
             }
         }
         updateQuickPasteStatus()
@@ -648,10 +661,10 @@ class IpaBoardService : InputMethodService() {
             setTextColor(Color.WHITE)
             gravity = android.view.Gravity.CENTER
         })
-        emojiExecutor.execute {
+        assetExecutor.execute {
             val result = runCatching { emojiRepository.load() }
-            emojiHandler.post {
-                if (emojiClosed || request != emojiRequest || chrome !== view || view.panel != ImeChromeView.Panel.EMOJI) return@post
+            assetHandler.post {
+                if (assetsClosed || request != emojiRequest || chrome !== view || view.panel != ImeChromeView.Panel.EMOJI) return@post
                 result.fold(onSuccess = { catalog ->
                     val picker = EmojiPickerView(this, catalog) { entry ->
                         // Commit any pending composition first. Emoji bypass Shift/Ctrl and language conversion.
@@ -675,38 +688,53 @@ class IpaBoardService : InputMethodService() {
         }
     }
 
-    private fun showToneMenu(view: ImeChromeView, scope: ToneScope) {
-        if (toneScope != scope || closeImeMenuIfShowing()) return
-        val labels = listOf(getString(R.string.terra_tone_all)) + resources.getStringArray(R.array.terra_tones)
-        val selected = candidateFilters.value(CandidateFilter.TONE)?.let { TerraTone.MARKS.indexOf(it) + 1 } ?: 0
-        var options = emptyMap<Char, ToneChoice>()
-        val rows = showSingleChoicePopup(view.statusContainer, view.status, labels, selected) { index ->
-            if (scope != toneScope || chrome !== view) return@showSingleChoicePopup
-            if (index == 0) candidateFilters.remove(CandidateFilter.TONE)
+    private fun showFilterMenu(view: ImeChromeView, scope: FilterScope) {
+        if (filterScope != scope || closeImeMenuIfShowing()) return
+        val menu = CandidateFilterMenu(this, view.keyboardHost.height, scope, candidateFilters,
+            { engines.filterSource(it, scope.raw) }) { kind, value, choice ->
+            if (scope != filterScope || chrome !== view) return@CandidateFilterMenu
+            if (kind == null) candidateFilters.clear()
             else {
-                val mark = TerraTone.MARKS[index - 1]
-                val choice = options[mark] ?: return@showSingleChoicePopup
-                // Install the new scope first. Rewriting an existing mark synchronously re-queries.
-                toneScope = scope.copy(raw = choice.raw)
-                candidateFilters.select(CandidateFilter.TONE, mark.toString(), choice.candidates)
-                if (!composition.replaceTone(scope.raw, choice.raw)) candidateFilters.remove(CandidateFilter.TONE)
+                candidateFilters.select(kind, value, choice)
+                if (choice != null) {
+                    // Install the new scope first. Rewriting an existing mark synchronously re-queries.
+                    filterScope = scope.copy(raw = choice.raw)
+                    if (!composition.replaceTone(scope.raw, choice.raw)) candidateFilters.select(kind, null)
+                }
             }
             refreshCandidates()
         }
-        val popup = menuPopup ?: return
-        rows.first().contentDescription = labels.first()
-        fun refreshOptions() {
-            rows.drop(1).forEachIndexed { index, row ->
-                row.contentDescription = labels[index + 1]
-                row.isEnabled = TerraTone.MARKS[index] in options
-                row.alpha = if (row.isEnabled) 1f else 0.35f
+        filterMenu = menu
+        if (CandidateFilter.STROKE in scope.kinds) loadHanIndex()
+        menu.refresh(hanIndexFailed)
+        showImeMenu(menu.popup, view.statusContainer, view.status)
+        if (CandidateFilter.TONE in scope.kinds) engines.toneChoices { choices ->
+            if (filterMenu === menu && menu.popup.isShowing && scope == filterScope) {
+                menu.tones = choices
+                menu.refresh(hanIndexFailed)
             }
         }
-        refreshOptions()
-        engines.toneChoices { choices ->
-            if (popup === menuPopup && popup.isShowing && scope == toneScope) {
-                options = choices
-                refreshOptions()
+    }
+
+    private fun loadHanIndex() {
+        if (candidateFilters.index != null || loadingHanIndex) return
+        loadingHanIndex = true
+        hanIndexFailed = false
+        assetExecutor.execute {
+            val index = try {
+                HanFilterIndex(assets.open("han-filters.bin").use { it.readBytes() },
+                    assets.open("engines/rime/stroke.dict.yaml").use { it.readBytes() })
+            } catch (error: Exception) {
+                // DIAGNOSTICS: an unreadable shape table must not disable ordinary conversion.
+                AppDiagnostics.failure(DiagnosticComponent.RIME, DiagnosticStage.ASSETS, error)
+                null
+            }
+            assetHandler.post {
+                if (assetsClosed) return@post
+                loadingHanIndex = false
+                hanIndexFailed = index == null
+                if (index != null) candidateFilters.useIndex(index)
+                filterMenu?.refresh(hanIndexFailed)
             }
         }
     }
@@ -1194,10 +1222,10 @@ class IpaBoardService : InputMethodService() {
         calculatorSession.reset()
         menuPopup?.dismiss()
         closeDashboardObservation()
-        emojiClosed = true
+        assetsClosed = true
         emojiRequest++
-        emojiExecutor.shutdownNow()
-        emojiHandler.removeCallbacksAndMessages(null)
+        assetExecutor.shutdownNow()
+        assetHandler.removeCallbacksAndMessages(null)
         clipboardObservation.stop()
         updatePanelBack(false)
         engines.close(); prefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
@@ -1301,6 +1329,7 @@ class IpaBoardService : InputMethodService() {
         popup.setOnDismissListener {
             if (menuPopup === popup) {
                 menuPopup = null
+                filterMenu = null
                 engines.cancelToneChoices()
             }
         }

@@ -48,30 +48,17 @@ class RimePinyinInputTest {
         assertEquals("ma˙" to "˙ma", TerraTone.retone("˙ma", '˙'))
     }
 
-    @Test fun filtersReplaceTheSameKindAndIntersectOnlyCompatibleKinds() {
-        val filters = CandidateFilters()
-        val horse = Candidate("馬", "繁")
-        val mother = Candidate("媽", "繁")
-        filters.select(CandidateFilter.TONE, "ˉ", listOf(mother))
-        filters.select(CandidateFilter.TONE, "ˇ", listOf(horse))
-        assertEquals(listOf(horse), filters.results())
-        filters.select(CandidateFilter.STROKE, "test", listOf(mother))
-        assertEquals(emptyList<Candidate>(), filters.results())
-        filters.remove(CandidateFilter.TONE)
-        assertEquals(listOf(mother), filters.results())
-        filters.clear()
-        assertNull(filters.results())
-    }
-
     @Test fun toneMenuRequiresExplicitPageConversionAndLiveTerra() {
         val policy = EngineQueryPolicy(pinyinScheme = PinyinScheme.TERRA)
         val feature = EngineFeature.CHINESE_CONVERSION
         val bound = PageEngineBinding(mapOf(feature.key to true))
-        assertNotNull(ToneScope.available("page", bound, "ma", policy))
-        assertNull(ToneScope.available("page", null, "ma", policy))
-        assertNull(ToneScope.available("page", PageEngineBinding(mapOf(EngineFeature.CHINESE_PREDICTION.key to true)), "ma", policy))
-        assertNull(ToneScope.available("page", bound, "ma", EngineQueryPolicy()))
-        assertNull(ToneScope.available("page", bound, "ma", EngineQueryPolicy(mapOf(feature to false), PinyinScheme.TERRA)))
-        assertNull(ToneScope.available("page", bound, "ㄇㄚ", policy))
+        fun tone(page: String?, binding: PageEngineBinding?, raw: String, p: EngineQueryPolicy) =
+            FilterScope.available(page, binding, raw, p)?.takeIf { CandidateFilter.TONE in it.kinds }
+        assertNotNull(tone("page", bound, "ma", policy))
+        assertNull(tone("page", null, "ma", policy))
+        assertNull(tone("page", PageEngineBinding(mapOf(EngineFeature.CHINESE_PREDICTION.key to true)), "ma", policy))
+        assertNull(tone("page", bound, "ma", EngineQueryPolicy()))
+        assertNull(tone("page", bound, "ma", EngineQueryPolicy(mapOf(feature to false), PinyinScheme.TERRA)))
+        assertNull(tone("page", bound, "ㄇㄚ", policy))
     }
 }

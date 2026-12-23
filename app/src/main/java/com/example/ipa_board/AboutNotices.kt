@@ -111,6 +111,9 @@ internal object AboutNotices {
             "licenses/SentencePiece-Apache-2.0.txt",
             "licenses/onnx-extensions/SentencePiece-0.1.96-LICENSE.txt"
         ),
+        "Unicode Unihan" to listOf(
+            "licenses/Unicode-Unihan-LICENSE.txt"
+        ),
         "Unicode Emoji" to listOf(
             "emoji/metadata.json",
             "emoji/LICENSE.txt"

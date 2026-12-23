@@ -56,10 +56,10 @@ class TerraPinyinImeTest {
         key(1, 1); key(1, 2); key(2, 3); key(3, 2)
         awaitEditor(scenario, "maˇ", 2, 0, 3)
         key(3, 3)
-        openToneMenu()
+        openFilterMenu()
         driver.click { it.contentDescription?.toString() == context.resources.getStringArray(R.array.terra_tones)[3] }
         awaitEditor(scenario, "maˋ", 2, 0, 3)
-        openToneMenu()
+        openFilterMenu()
         driver.click { it.contentDescription?.toString() == "All" }
         awaitEditor(scenario, "maˋ", 2, 0, 3)
         driver.select(scenario, "骂", "骂")
@@ -67,15 +67,51 @@ class TerraPinyinImeTest {
 
     @Test fun statusToneIsTemporaryForAnUnmarkedSyllable() = withKeyboard(true, bound = true) { scenario ->
         key(1, 1); key(1, 2); key(3, 3)
-        openToneMenu()
+        openFilterMenu()
         driver.click { it.contentDescription?.toString() == context.resources.getStringArray(R.array.terra_tones)[2] }
         driver.awaitNode { it.text?.toString()?.startsWith("Tone ˇ") == true }
         awaitEditor(scenario, "ma", 2, 0, 2)
         driver.select(scenario, "马", "马")
     }
 
-    private fun openToneMenu() {
-        driver.click { it.text?.toString()?.startsWith("Tone ") == true && it.isClickable }
+    @Test fun statusCombinesChineseToneAndStrokePrefixWithoutCommittingRawText() = withKeyboard(true, bound = true) { scenario ->
+        key(1, 1); key(1, 2); key(3, 3)
+        openFilterMenu()
+        driver.click { it.contentDescription?.toString() == context.resources.getStringArray(R.array.terra_tones)[2] }
+        openFilterMenu()
+        driver.click { it.contentDescription?.toString() == "乙" }
+        driver.click { it.contentDescription?.toString() == "乙" }
+        driver.click { it.contentDescription?.toString() == "Remove last stroke" }
+        driver.click { it.contentDescription?.toString() == "Done" }
+        driver.awaitNode { it.text?.toString()?.startsWith("Tone ˇ 乙") == true }
+        awaitEditor(scenario, "ma", 2, 0, 2)
+        driver.select(scenario, "马", "马")
+    }
+
+    @Test fun japaneseTabUsesMozcKanaOnAMultilingualPage() =
+        withKeyboard(true, bound = true, extra = setOf(EngineFeature.JAPANESE_CONVERSION)) { scenario ->
+            key(1, 1); key(1, 2); key(3, 3)
+            openFilterMenu()
+            driver.click { it.contentDescription?.toString() == "日本語" }
+            driver.click { it.contentDescription?.toString() == "ひらがな" }
+            driver.awaitNode { it.text?.toString() == "ひらがな ▾" }
+            awaitEditor(scenario, "ma", 2, 0, 2)
+            driver.select(scenario, "ま", "ま")
+        }
+
+    @Test fun englishTabCommitsTheSelectedLatinImeCompletion() =
+        withKeyboard(true, bound = true, extra = setOf(EngineFeature.ENGLISH_COMPLETION)) { scenario ->
+            key(1, 5); key(1, 7); key(1, 8); key(3, 3)
+            openFilterMenu()
+            driver.click { it.contentDescription?.toString() == "EN" }
+            driver.click { it.contentDescription?.toString() == "Completion" }
+            driver.awaitNode { it.text?.toString() == "Completion ▾" }
+            awaitEditor(scenario, "hel", 3, 0, 3)
+            driver.select(scenario, "hello", "hello")
+        }
+
+    private fun openFilterMenu() {
+        driver.click { (it.text?.toString() == "Filters ▾" || it.text?.toString()?.startsWith("Tone ") == true) && it.isClickable }
     }
 
     private fun setScheme(scheme: PinyinScheme) {
@@ -112,7 +148,9 @@ class TerraPinyinImeTest {
         assertEquals(expected, actual)
     }
 
-    private fun withKeyboard(inline: Boolean, bound: Boolean = false, body: (ActivityScenario<ImeTestEditorActivity>) -> Unit) {
+    private fun withKeyboard(inline: Boolean, bound: Boolean = false,
+                             extra: Set<EngineFeature> = emptySet(),
+                             body: (ActivityScenario<ImeTestEditorActivity>) -> Unit) {
         val before = prefs.all.toMap()
         val oldIme = Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD).orEmpty()
         require(oldIme.matches(Regex("[A-Za-z0-9_.$/]+")))
@@ -133,19 +171,21 @@ class TerraPinyinImeTest {
                     putString(PinyinSettings.KEY_SCHEME, PinyinScheme.TERRA.schemaId)
                     putBoolean(PinyinSettings.KEY_TERRA_ALTERNATIVE_TONES, false)
                     EngineFeature.entries.forEach {
-                        putBoolean(it.key, it == EngineFeature.CHINESE_CONVERSION || it == EngineFeature.SCRIPT_CONVERSION)
+                        putBoolean(it.key, it == EngineFeature.CHINESE_CONVERSION || it == EngineFeature.SCRIPT_CONVERSION || it in extra)
                     }
                 }.commit())
                 val group = PageGroupManager.create(context, "Owned Terra keyboard")
                 val layout = KeyboardLayout("Owned Terra keyboard", listOf(
-                    RowLayout(1f, "man iho".filter { it != ' ' }.map { KeySlot(1f, it.toString(), textBehavior = TextBehavior.AUTO) }),
+                    RowLayout(1f, "manihoel".map { KeySlot(1f, it.toString(), textBehavior = TextBehavior.AUTO) }),
                     RowLayout(1f, listOf(KeySlot(1f, "-", textBehavior = TextBehavior.AUTO),
                         KeySlot(1f, "/", textBehavior = TextBehavior.AUTO),
                         KeySlot(1f, "ˇ", textBehavior = TextBehavior.AUTO, longPressText = "ˋ"),
                         KeySlot(1f, "ˋ", textBehavior = TextBehavior.AUTO))),
                     RowLayout(1f, listOf(KeySlot(1f, action = KeyAction.BACKSPACE),
                         KeySlot(1f, action = KeyAction.LEFT), KeySlot(1f, action = KeyAction.CANDIDATES)))),
-                    engineBinding = if (bound) PageEngineBinding(mapOf(EngineFeature.CHINESE_CONVERSION.key to true)) else null)
+                    engineBinding = if (bound)
+                        PageEngineBinding((extra + EngineFeature.CHINESE_CONVERSION).associate { it.key to true })
+                    else null)
                 page = LayoutFileManager.createLayout(context, layout.name, layout)
                 PageGroupManager.addPages(context, group, listOf(requireNotNull(page)))
                 PageGroupManager.setAppearance(context, group, GroupAppearance(heightDp = 200))
