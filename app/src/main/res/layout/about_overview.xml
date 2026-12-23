@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <TextView style="@style/AboutSection"
+        android:layout_marginTop="0dp"
+        android:text="@string/app_name" />
+    <TextView style="@style/AboutDetail" android:id="@+id/about_version" />
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+        <Button
+            style="@style/ManagementButton"
+            android:id="@+id/about_github"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/about_github" />
+        <Button
+            style="@style/ManagementButton"
+            android:id="@+id/about_feedback"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/about_feedback" />
+    </LinearLayout>
+    <TextView style="@style/AboutDetail" android:text="@string/about_feedback_hint" />
+    <TextView style="@style/AboutDetail"
+        android:id="@+id/about_error"
+        android:accessibilityLiveRegion="polite"
+        android:text="@string/about_browser_error"
+        android:visibility="gone" />
+    <TextView style="@style/AboutSection" android:text="@string/about_project" />
+    <TextView style="@style/AboutDetail" android:text="@string/about_project_text" />
+    <TextView style="@style/AboutSection" android:text="@string/about_notices" />
+    <TextView style="@style/AboutDetail" android:text="@string/about_bundled" />
+    <LinearLayout
+        android:id="@+id/about_groups"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical" />
+</LinearLayout>
