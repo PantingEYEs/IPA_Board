@@ -452,6 +452,95 @@ class KeyboardInputControllerTest {
         assertKeyPair(connection.events, KeyEvent.KEYCODE_ENTER, KeyEvent.META_CTRL_ON)
     }
 
+    @Test fun oneShotEnterMatchesUnshiftedGoInBrowserAddressField() = withRecordingConnection { controller, connection ->
+        // DuckDuckGo 5.299.0 on API 35 requests GO even when the field is used for searches.
+        val info = EditorInfo().apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+                EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        }
+        assertTrue(controller.handle(key(KeyAction.ENTER), connection, info))
+        assertEquals(listOf(EditorInfo.IME_ACTION_GO), connection.editorActions)
+        connection.editorActions.clear()
+        controller.handle(key(KeyAction.SHIFT), connection, info)
+        assertTrue(controller.handle(key(KeyAction.ENTER), connection, info))
+        assertEquals(listOf(EditorInfo.IME_ACTION_GO), connection.editorActions)
+        assertEquals(ShiftState.OFF, controller.shiftState)
+        assertTrue(connection.events.isEmpty())
+        assertTrue(connection.committed.isEmpty())
+    }
+
+    @Test fun oneShotShiftEnterPerformsOneEditorActionAndRestoresLowercase() = withRecordingConnection { controller, connection ->
+        val info = EditorInfo().apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+        }
+        controller.handle(key(KeyAction.SHIFT), connection, info)
+        assertTrue(controller.handle(key(KeyAction.ENTER), connection, info))
+        assertEquals(ShiftState.OFF, controller.shiftState)
+        assertTrue(controller.handle(text("a"), connection, info))
+        info.actionLabel = "Custom"
+        info.actionId = 42
+        controller.handle(key(KeyAction.SHIFT), connection, info)
+        assertTrue(controller.handle(key(KeyAction.ENTER), connection, info))
+        assertEquals(ShiftState.OFF, controller.shiftState)
+        assertEquals(listOf(EditorInfo.IME_ACTION_SEARCH, 42), connection.editorActions)
+        assertEquals(listOf("a"), connection.committed)
+        assertTrue(connection.events.isEmpty())
+    }
+
+    @Test fun oneShotShiftEnterPreservesNewlineAndPlainKeyFallback() = withRecordingConnection { controller, connection ->
+        val info = EditorInfo().apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_ENTER_ACTION
+        }
+        controller.handle(key(KeyAction.SHIFT), connection, info)
+        assertTrue(controller.handle(key(KeyAction.ENTER), connection, info))
+        assertEquals(ShiftState.OFF, controller.shiftState)
+        controller.handle(key(KeyAction.SHIFT), connection, null)
+        assertTrue(controller.handle(key(KeyAction.ENTER), connection, null))
+        assertEquals(ShiftState.OFF, controller.shiftState)
+        assertEquals(listOf("\n"), connection.committed)
+        assertTrue(connection.editorActions.isEmpty())
+        assertKeyPair(connection.events, KeyEvent.KEYCODE_ENTER, 0)
+    }
+
+    @Test fun rejectedSearchDoesNotRetryOrConsumeShift() = withRecordingConnection { controller, connection ->
+        val info = EditorInfo().apply { imeOptions = EditorInfo.IME_ACTION_SEARCH }
+        connection.acceptEditorActions = false
+        controller.handle(key(KeyAction.SHIFT), connection, info)
+        assertFalse(controller.handle(key(KeyAction.ENTER), connection, info))
+        assertEquals(ShiftState.SINGLE, controller.shiftState)
+        assertEquals(listOf(EditorInfo.IME_ACTION_SEARCH), connection.editorActions)
+        assertTrue(connection.events.isEmpty())
+        assertTrue(connection.committed.isEmpty())
+    }
+
+    @Test fun lockedShiftCtrlAndExplicitEnterShortcutsKeepModifiers() = withRecordingConnection { controller, connection ->
+        val info = EditorInfo().apply { imeOptions = EditorInfo.IME_ACTION_SEARCH }
+        repeat(2) { controller.handle(key(KeyAction.SHIFT), connection, info) }
+        assertTrue(controller.handle(key(KeyAction.ENTER), connection, info))
+        assertKeyPair(connection.events, KeyEvent.KEYCODE_ENTER, KeyEvent.META_SHIFT_ON)
+        assertEquals(ShiftState.CAPS_LOCK, controller.shiftState)
+
+        controller.reset()
+        connection.events.clear()
+        controller.handle(key(KeyAction.SHIFT), connection, info)
+        controller.handle(key(KeyAction.CTRL), connection, info)
+        assertTrue(controller.handle(key(KeyAction.ENTER), connection, info))
+        assertKeyPair(connection.events, KeyEvent.KEYCODE_ENTER, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
+        assertEquals(ShiftState.SINGLE, controller.shiftState)
+
+        connection.events.clear()
+        controller.shiftShortcuts = mapOf("e" to KeyAction.ENTER)
+        assertTrue(controller.handle(text("e"), connection, info))
+        assertKeyPair(connection.events, KeyEvent.KEYCODE_ENTER, KeyEvent.META_SHIFT_ON)
+        assertEquals(ShiftState.OFF, controller.shiftState)
+        assertTrue(connection.editorActions.isEmpty())
+        assertTrue(connection.committed.isEmpty())
+    }
+
     private fun assertKeyPair(events: List<KeyEvent>, keyCode: Int, metaState: Int) {
         assertEquals(2, events.size)
         assertEquals(KeyEvent.ACTION_DOWN, events[0].action)
@@ -474,6 +563,7 @@ class KeyboardInputControllerTest {
         val codePointDeletions = mutableListOf<Pair<Int, Int>>()
         val surroundingDeletions = mutableListOf<Pair<Int, Int>>()
         var acceptContextActions = true
+        var acceptEditorActions = true
         var acceptEvents = true
         var acceptCodePointDeletion = true
         var acceptSurroundingDeletion = true
@@ -495,7 +585,7 @@ class KeyboardInputControllerTest {
         }
         override fun performEditorAction(editorAction: Int): Boolean {
             editorActions += editorAction
-            return true
+            return acceptEditorActions
         }
         override fun getSelectedText(flags: Int): CharSequence? = selectedText
         override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? = beforeCursor
