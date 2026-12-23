@@ -26,7 +26,17 @@ original request before submitting an Issue.
 
 **回归测试开始前需要备份测试机的软件状态与配置；回归测试完成后应该将测试机上的软件状态回滚至回归测试开始前，并删除备份。**
 
-- 所有会安装 APK、运行 instrumentation、切换输入法或修改测试机数据的检查，必须通过 `python3 tools/regression.py run ...`。不要直接执行 `connectedDebugAndroidTest`、`adb install` 或 `adb shell am instrument` 来绕过备份。
+### 指定验收机的手动试用安装例外
+
+仅向维护者指定的 Samsung SM-G998U1 验收机覆盖安装 IPA Board 主包供手动试用时，允许免备份直接执行 `adb -s <目标> install -r <APK>`，保留新版和用户数据，无需运行回归脚本或回滚。
+
+- 安装前核对目标型号，并确认 `adb -s <目标> shell getprop ro.serialno` 的非空结果与本机私有文件 `~/.ipa-board/acceptance-device.serial` 完全一致。无线地址和端口可能变化，不能单凭地址、端口或型号判断。不得提交设备序列号。
+- 仅允许同包名、签名兼容且不降级的常规覆盖安装。失败时停止，不得卸载、清数据或强制降级。
+- 身份无法确认、其他设备（含 #78 观察机）及任何回归测试均不适用此例外。
+
+### 通用保护流程
+
+- 除上述手动试用安装外，所有会安装 APK、运行 instrumentation、切换输入法或修改测试机数据的检查，必须通过 `python3 tools/regression.py run ...`。不要直接执行 `connectedDebugAndroidTest`、`adb install` 或 `adb shell am instrument` 来绕过备份。
 - 先完成主机上的编译、单元测试、lint 和资源校验，再连接测试机。安装测试 APK、清理测试数据和启动测试之前，必须确认备份完整、可读取且校验通过。
 - 按用户确定的范围，快照仅包含 IPA Board 的原始 APK、私有用户数据及应用内配置；测试包作为本工具附属安装也予以恢复。**不备份其他应用或系统设置**（包括输入法系统配置、系统权限与 app-op）。临时环境保护只能在内存中保存必要状态，不能写入快照。不得将私人配置、输入记录、剪贴板或完整设备日志提交到仓库。备份放在仓库外的私有目录。
 - 测试成功、失败、超时或普通中断后都必须恢复并校验；恢复失败不能报告回归完成，必须保留备份并说明恢复入口。只有验证回滚成功之后，才删除备份。设备掉线或进程被强制终止时，下一次测试前先执行恢复，不能覆盖未恢复的备份。
