@@ -11,6 +11,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -33,6 +34,8 @@ import com.example.ipa_board.bluetooth.HidKeyboardBackend.Connection
 import com.example.ipa_board.bluetooth.HidKeyboardBackend.Host
 import com.example.ipa_board.bluetooth.HidKeyboardReport
 import com.example.ipa_board.bluetooth.RemoteKeyboardEditText
+import com.example.ipa_board.bluetooth.RemoteTouchpad
+import com.example.ipa_board.ime.ImeChromeView
 import com.example.ipa_board.ime.EngineFeature
 import com.example.ipa_board.ime.EngineSettings
 import com.example.ipa_board.ime.PinyinScheme
@@ -57,6 +60,12 @@ class BluetoothKeyboardUiTest {
     private inner class Backend : HidKeyboardBackend {
         lateinit var callback: HidKeyboardBackend.Callback
         val reports = mutableListOf<ByteArray>()
+        val mouse = mutableListOf<List<Int>>()
+        override fun sendMouse(host: Host, report: ByteArray): Boolean {
+            assertEquals(this@BluetoothKeyboardUiTest.host, host)
+            mouse += report.map { it.toInt() }
+            return true
+        }
         val connections = mutableListOf<Host>()
         val disconnections = mutableListOf<Host>()
         var closeCount = 0
@@ -273,6 +282,123 @@ class BluetoothKeyboardUiTest {
             assertTrue(immediate.isChecked && immediate.isEnabled)
             assertTrue(button(activity, R.id.bluetooth_keyboard_show_ime).isShown)
         }
+    }
+
+    // Zero key layers leave the entire real Split host available for contacts.
+    private class Pad(activity: Activity, editor: RemoteKeyboardEditText) {
+        val chrome = ImeChromeView(activity)
+        val config = SplitLayoutConfig(enabled = true, layers = emptyList(), allowBlankAreaGestures = true)
+        val info = EditorInfo()
+        private var down = 0L
+        private var now = SystemClock.uptimeMillis()
+        private val density = activity.resources.displayMetrics.density
+
+        init {
+            requireNotNull(editor.onCreateInputConnection(info))
+            info.packageName = activity.packageName
+            chrome.setSplitLayout(config)
+            chrome.onSplitBlankAreaGesture = requireNotNull(RemoteTouchpad.forEditor(chrome, info))
+            chrome.keyboardHost.layout(0, 0, (800 * density).toInt(), (300 * density).toInt())
+        }
+
+        fun send(action: Int, vararg ids: Int, dx: Int = 0, dy: Int = 0, delay: Long = 10) {
+            now += delay
+            if (action == MotionEvent.ACTION_DOWN) down = now
+            val properties = Array(ids.size) { i -> MotionEvent.PointerProperties().apply {
+                id = ids[i]
+                toolType = MotionEvent.TOOL_TYPE_FINGER
+            } }
+            val coords = Array(ids.size) { i -> MotionEvent.PointerCoords().apply {
+                x = 100f + 10 * ids[i] + dx
+                y = 180f + dy
+                pressure = 1f
+                size = 1f
+            } }
+            val event = MotionEvent.obtain(down, now, action, ids.size, properties, coords,
+                0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0)
+            try { chrome.keyboardHost.dispatchTouchEvent(event) } finally { event.recycle() }
+        }
+
+        fun twoDown() {
+            send(MotionEvent.ACTION_DOWN, 3)
+            send(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 3, 7)
+        }
+    }
+
+    @Test fun splitMouseClicksAndRelativeMotionWorkInBothEditors() = withFixture(withBrowser = false) { f ->
+        f.onUi { activity, editor ->
+            f.connectIncoming()
+            val mode = activity.findViewById<SwitchCompat>(R.id.bluetooth_keyboard_immediate)
+            val mouse = f.backend.mouse
+            val release = listOf(0, 0, 0, 0)
+            for (direct in listOf(true, false)) {
+                if (!direct) clickMode(mode)
+                assertEquals(direct, mode.isChecked)
+                with(Pad(activity, if (direct) directEditor(activity) else editor)) {
+                    send(MotionEvent.ACTION_DOWN, 3)
+                    send(MotionEvent.ACTION_UP, 3)
+                    twoDown()
+                    send(MotionEvent.ACTION_POINTER_UP, 3, 7)
+                    send(MotionEvent.ACTION_UP, 7)
+                    assertEquals(listOf(listOf(1, 0, 0, 0), release, listOf(2, 0, 0, 0), release), mouse)
+                    mouse.clear()
+                    send(MotionEvent.ACTION_DOWN, 3)
+                    send(MotionEvent.ACTION_MOVE, 3, dx = 300, dy = -150)
+                    send(MotionEvent.ACTION_UP, 3, dx = 300, dy = -150)
+                    assertTrue(mouse.all { it[0] == 0 && it[3] == 0 && it[1] in 0..127 })
+                    assertEquals(300, mouse.sumOf { it[1] })
+                    assertEquals(-150, mouse.sumOf { it[2] })
+                    mouse.clear()
+                    val distance = (54 * activity.resources.displayMetrics.density).toInt()
+                    twoDown()
+                    send(MotionEvent.ACTION_MOVE, 3, 7, dy = distance)
+                    send(MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                        3, 7, dy = distance)
+                    send(MotionEvent.ACTION_UP, 3, dx = 100, dy = distance)
+                    assertEquals(listOf(listOf(0, 0, 0, -2)), mouse)
+                    mouse.clear()
+                }
+            }
+            assertTrue(f.backend.keyDowns().isEmpty())
+        }
+    }
+
+    @Test fun splitMouseDiscardsInterruptedGesturesAndNeverReroutesToBrowser() = withFixture { f ->
+        f.onUi { activity, editor ->
+            f.connectIncoming()
+            with(Pad(activity, editor)) {
+                send(MotionEvent.ACTION_DOWN, 3)
+                send(MotionEvent.ACTION_MOVE, 3, dx = 60)
+                send(MotionEvent.ACTION_CANCEL, 3)
+                send(MotionEvent.ACTION_DOWN, 3)
+                send(MotionEvent.ACTION_UP, 3, delay = 500)
+                twoDown()
+                send(MotionEvent.ACTION_POINTER_DOWN or (2 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 3, 7, 9)
+                send(MotionEvent.ACTION_CANCEL, 3, 7, 9)
+                twoDown()
+                send(MotionEvent.ACTION_POINTER_UP, 3, 7, dx = 100)
+                send(MotionEvent.ACTION_UP, 7, dx = 100)
+                chrome.setSplitLayout(config.copy(allowBlankAreaGestures = false))
+                send(MotionEvent.ACTION_DOWN, 3)
+                send(MotionEvent.ACTION_UP, 3)
+                chrome.setSplitLayout(config)
+                send(MotionEvent.ACTION_DOWN, 3)
+                selectDevice(activity, 1)
+                selectDevice(activity, 0)
+                send(MotionEvent.ACTION_UP, 3)
+                selectDevice(activity, 1)
+                send(MotionEvent.ACTION_DOWN, 3)
+                send(MotionEvent.ACTION_UP, 3)
+                assertTrue(f.backend.mouse.isEmpty())
+                selectDevice(activity, 0)
+                send(MotionEvent.ACTION_DOWN, 3)
+                send(MotionEvent.ACTION_UP, 3)
+                assertEquals(2, f.backend.mouse.size)
+                info.packageName = "example.foreign"
+                assertNull(RemoteTouchpad.forEditor(chrome, info))
+            }
+        }
+        assertTrue(requireNotNull(f.browser).receivedInput().isEmpty())
     }
 
     @Test fun aSingleBluetoothDeviceReceivesCommittedTextWithoutASendButton() = withFixture(withBrowser = false) { f ->

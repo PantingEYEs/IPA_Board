@@ -148,6 +148,11 @@
                     android:textColor="@color/management_text_secondary" android:textSize="@dimen/management_caption_size" />
             </LinearLayout>
             <TextView
+                android:id="@+id/remote_touchpad_help"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:visibility="gone" android:textColor="@color/management_text_secondary"
+                android:textSize="@dimen/management_caption_size" />
+            <TextView
                 android:id="@+id/bluetooth_keyboard_feedback"
                 android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:paddingVertical="8dp" android:accessibilityLiveRegion="polite"

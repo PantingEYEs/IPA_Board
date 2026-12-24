@@ -11,6 +11,8 @@ internal object BluetoothKeyboardRuntime {
     private var current: BluetoothKeyboardSession? = null
     var observer: ((BluetoothKeyboardSession.State) -> Unit)? = null
 
+    internal fun mouseTarget(marker: String) = current?.mouseTarget(marker)
+
     fun session(context: Context): BluetoothKeyboardSession {
         val appContext = context.applicationContext
         return current ?: BluetoothKeyboardSession(

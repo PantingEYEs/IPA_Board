@@ -70,6 +70,12 @@ class BluetoothKeyboardSessionTest {
             duringSend?.invoke()
             return accepted
         }
+        val mouseReports = mutableListOf<Sent>()
+        var rejectMouse = false
+        override fun sendMouse(host: Host, report: ByteArray): Boolean {
+            mouseReports += Sent(host, report.copyOf(), !rejectMouse)
+            return !rejectMouse
+        }
         override fun close() { closes++; events += "close" }
     }
 
@@ -88,6 +94,58 @@ class BluetoothKeyboardSessionTest {
             it.callback.onConnectionChanged(host, Connection.CONNECTED)
             assertEquals(Phase.CONNECTED, session.state.phase)
         }
+    }
+
+    @Test fun mouseSelectionExpiresOnTargetChangePauseAndReconnect() {
+        val f = Fixture()
+        val session = f.session
+        val radio = f.connected(host)
+        fun select(): BluetoothKeyboardSession.MouseTarget {
+            session.selectMouse("editor", host.address)
+            return requireNotNull(session.mouseTarget("editor"))
+        }
+        val move = HidMouseReport.input(x = 9)
+        assertNull(session.mouseTarget("editor"))
+        val first = select()
+        assertNull(session.mouseTarget("other"))
+        assertTrue(first.send(move))
+        assertEquals(host, radio.mouseReports.single().host)
+        session.selectMouse("editor", otherHost.address)
+        assertNull(session.mouseTarget("editor"))
+        val second = select()
+        assertFalse(first.send(move))
+        session.setInputEnabled(false)
+        session.setInputEnabled(true)
+        val third = select()
+        assertFalse(second.send(move))
+        radio.callback.onConnectionChanged(host, Connection.DISCONNECTED)
+        val next = f.connected(host)
+        val fourth = select()
+        assertFalse(third.send(move))
+        assertTrue(fourth.send(move))
+        assertEquals(1, next.mouseReports.size)
+        assertEquals(1, radio.mouseReports.size)
+    }
+
+    @Test fun bootModeAndRejectedMouseReportsDoNotDisableTyping() {
+        val f = Fixture()
+        val radio = f.connected(host)
+        val session = f.session
+        session.selectMouse("editor", host.address)
+        val target = requireNotNull(session.mouseTarget("editor"))
+        radio.callback.onMouseModeChanged(host, false)
+        session.selectMouse("editor", host.address)
+        assertNull(session.mouseTarget("editor"))
+        assertTrue(session.tap(4))
+        radio.callback.onMouseModeChanged(host, true)
+        session.selectMouse("editor", host.address)
+        assertFalse(target.send(HidMouseReport.input()))
+        radio.rejectMouse = true
+        assertFalse(requireNotNull(session.mouseTarget("editor")).send(HidMouseReport.input(x = 5)))
+        assertArrayEquals(ByteArray(4), radio.mouseReports.last().bytes)
+        assertFalse(session.state.mouseAvailable)
+        assertNull(session.mouseTarget("editor"))
+        assertTrue(session.tap(5))
     }
 
     @Test fun startingAndAcceptedConnectRequestsWaitForCallbacksBeforeEnablingInput() {

@@ -12,6 +12,7 @@ interface HidKeyboardBackend {
     interface Callback {
         fun onReady()
         fun onConnectionChanged(host: Host, connection: Connection)
+        fun onMouseModeChanged(host: Host, enabled: Boolean) {}
         fun onLedsChanged(leds: Int)
         fun onFailure(failure: Failure)
     }
@@ -21,5 +22,6 @@ interface HidKeyboardBackend {
     fun connect(host: Host): Boolean
     fun disconnect(host: Host): Boolean
     fun send(host: Host, report: ByteArray): Boolean
+    fun sendMouse(host: Host, report: ByteArray): Boolean = false
     fun close()
 }

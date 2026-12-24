@@ -22,6 +22,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.widget.*
 import com.example.ipa_board.bluetooth.RemoteKeyboardEditText
+import com.example.ipa_board.bluetooth.RemoteTouchpad
 import com.example.ipa_board.ime.*
 import com.example.ipa_board.emoji.*
 import com.example.ipa_board.diagnostics.*
@@ -1108,6 +1109,7 @@ class IpaBoardService : InputMethodService() {
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        chrome?.onSplitBlankAreaGesture = null
         super.onStartInput(attribute, restarting)
         // Android can restart the same editor more than once for one rotation. The original
         // connection and its replacement must still refer to the current field and pending text.
@@ -1142,7 +1144,10 @@ class IpaBoardService : InputMethodService() {
         clipboardObservation.setInputViewShown(true)
         composition.startInputView()
         applySettings()
-        chrome?.setInputViewActive(true)
+        chrome?.let { view ->
+            view.onSplitBlankAreaGesture = RemoteTouchpad.forEditor(view, editorInfo)
+            view.setInputViewActive(true)
+        }
         syncClipboardOnInputViewStart()
     }
     override fun onUpdateSelection(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int, candidatesStart: Int, candidatesEnd: Int) {

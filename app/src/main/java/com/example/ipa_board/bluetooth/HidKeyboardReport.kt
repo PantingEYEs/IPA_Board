@@ -2,7 +2,7 @@ package com.example.ipa_board.bluetooth
 
 /** Boot-compatible keyboard reports; no Android or transport state is retained here. */
 object HidKeyboardReport {
-    const val REPORT_ID = 0
+    const val REPORT_ID = 1
     const val INPUT_BYTES = 8
     const val MAX_KEYS = 6
     const val LED_MASK = 0x1F
@@ -22,6 +22,7 @@ object HidKeyboardReport {
         0x05, 0x01,       // Generic Desktop page
         0x09, 0x06,       // Keyboard
         0xA1, 0x01,       // Application collection
+        0x85, REPORT_ID,  // Keyboard input and LED output
         0x05, 0x07,       // Keyboard/Keypad page
         0x19, 0xE0,       // Left Control
         0x29, 0xE7,       // Right GUI
@@ -50,7 +51,20 @@ object HidKeyboardReport {
         0x75, 0x08,
         0x95, 0x06,
         0x81, 0x00,       // Input: six key usages as an array
-        0xC0              // End collection; no Report ID item
+        0xC0,
+        // Generic Desktop / Mouse / Pointer. The two buttons are absolute,
+        // while X, Y and vertical wheel are signed relative displacements.
+        0x05, 0x01, 0x09, 0x02, 0xA1, 0x01,
+        0x85, HidMouseReport.REPORT_ID,
+        0x09, 0x01, 0xA1, 0x00,
+        0x05, 0x09, 0x19, 0x01, 0x29, 0x02,
+        0x15, 0x00, 0x25, 0x01,
+        0x75, 0x01, 0x95, 0x02, 0x81, 0x02,
+        0x75, 0x06, 0x95, 0x01, 0x81, 0x01,
+        0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x09, 0x38,
+        0x15, 0x81, 0x25, 0x7F,
+        0x75, 0x08, 0x95, 0x03, 0x81, 0x06,
+        0xC0, 0xC0
     ).map(Int::toByte).toByteArray()
 
     /** Each caller owns its copy, so registration cannot corrupt future descriptors. */

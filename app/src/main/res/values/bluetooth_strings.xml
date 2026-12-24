@@ -69,4 +69,6 @@
     <string name="bluetooth_keyboard_lock_on">on</string>
     <string name="bluetooth_keyboard_lock_off">off</string>
     <string name="bluetooth_keyboard_background_help">Leaving this screen pauses sending and releases held keys. The app does not keep the connection alive or reconnect automatically; the system may disconnect it in the background.</string>
+    <string name="remote_touchpad_help">Enable “Allow gestures in blank areas” on a Split page. In a gap, slide or tap with one finger to move or left-click, or with two fingers to scroll or right-click.</string>
+    <string name="remote_touchpad_unavailable">Mouse input is unavailable on this connection. Keyboard input is still enabled.</string>
 </resources>

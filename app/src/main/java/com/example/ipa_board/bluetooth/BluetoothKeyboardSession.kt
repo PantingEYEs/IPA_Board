@@ -15,7 +15,8 @@ class BluetoothKeyboardSession(
         val phase: Phase = Phase.IDLE,
         val host: Host? = null,
         val leds: Int = 0,
-        val failure: Failure? = null
+        val failure: Failure? = null,
+        val mouseAvailable: Boolean = true
     )
 
     var state = State()
@@ -24,6 +25,36 @@ class BluetoothKeyboardSession(
     private var generation = 0L
     private var cancelDeadline: (() -> Unit)? = null
     private var inputEnabled = true
+
+    // Each selection gets a new lease, even on reconnection to the same address.
+    // Never route an in-progress gesture to a new editor, browser or computer.
+    private var mouse: MouseTarget? = null
+
+    internal inner class MouseTarget(val marker: String, private val host: Host) {
+        fun send(report: ByteArray): Boolean {
+            val link = backend ?: return false
+            if (this !== mouse || !inputEnabled || state.phase != Phase.CONNECTED) return false
+            if (link.sendMouse(host, report)) return this === mouse
+            if (this === mouse) {
+                mouse = null
+                link.sendMouse(host, HidMouseReport.input())
+                if (backend === link) publish(state.copy(mouseAvailable = false))
+            }
+            return false
+        }
+    }
+
+    internal fun selectMouse(marker: String, address: String?) {
+        val host = state.host
+        if (address == null || host == null || host.address != address || !inputEnabled ||
+            state.phase != Phase.CONNECTED || !state.mouseAvailable) {
+            mouse = null
+        } else if (mouse?.marker != marker) {
+            mouse = MouseTarget(marker, host)
+        }
+    }
+
+    internal fun mouseTarget(marker: String) = mouse?.takeIf { it.marker == marker }
 
     fun start() {
         if (state.phase != Phase.IDLE && state.phase != Phase.ERROR) return
@@ -73,6 +104,12 @@ class BluetoothKeyboardSession(
                         fail(Failure.CONNECTION_FAILED)
                     }
                 }
+            }
+
+            override fun onMouseModeChanged(host: Host, enabled: Boolean) {
+                if (!current() || state.phase != Phase.CONNECTED || state.host?.address != host.address) return
+                if (!enabled) mouse = null
+                publish(state.copy(mouseAvailable = enabled))
             }
 
             override fun onLedsChanged(leds: Int) {
@@ -128,7 +165,10 @@ class BluetoothKeyboardSession(
     /** Backgrounding releases keys without requesting disconnection or keeping the link alive. */
     fun setInputEnabled(enabled: Boolean) {
         inputEnabled = enabled
-        if (!enabled) releaseKeys()
+        if (!enabled) {
+            mouse = null
+            releaseKeys()
+        }
     }
 
     /** Explicit disconnect. Does not unpair or touch local input configuration. */
@@ -144,6 +184,7 @@ class BluetoothKeyboardSession(
     }
 
     private fun dispose() {
+        mouse = null
         ++generation
         cancelTimer()
         val old = backend

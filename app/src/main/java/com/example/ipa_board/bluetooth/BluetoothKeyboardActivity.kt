@@ -383,6 +383,14 @@ class BluetoothKeyboardActivity : Activity() {
     private fun updateControls() {
         val state = session.state
         updateInputDevices(state)
+        // Both the draft and immediate editors share this target. Typing never gates pointer input.
+        if (BluetoothKeyboardRuntime.observer === observer) {
+            session.selectMouse(markerToken, inputTarget?.takeIf { resumed && !it.wifi }?.id)
+        }
+        findViewById<TextView>(R.id.remote_touchpad_help).apply {
+            visibility = if (inputTarget?.wifi == false) View.VISIBLE else View.GONE
+            setText(if (state.mouseAvailable) R.string.remote_touchpad_help else R.string.remote_touchpad_unavailable)
+        }
         val busy = pendingSend != null || editor.isSending || directEditor.isSending
         val editable = ownsInput() && inputDevices.isNotEmpty()
         val hasTarget = editable && inputTarget != null
