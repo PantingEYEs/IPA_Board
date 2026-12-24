@@ -93,6 +93,7 @@ class BluetoothKeyboardActivity : Activity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_bluetooth_keyboard)
         bindBluetoothMouseSettings()
+        com.example.ipa_board.diagnostics.AppDiagnostics.configure(this)
         remoteSettings = RemoteSettingsSharing(this, ::updateControls)
         session = BluetoothKeyboardRuntime.session(applicationContext)
         editor = findViewById(R.id.bluetooth_keyboard_editor)
@@ -387,6 +388,8 @@ class BluetoothKeyboardActivity : Activity() {
         // Both the draft and immediate editors share this target. Typing never gates pointer input.
         if (BluetoothKeyboardRuntime.observer === observer) {
             session.selectMouse(markerToken, inputTarget?.takeIf { resumed && !it.wifi }?.id)
+            MouseJournal.transition(state.phase.name, state.mouseAvailable, resumed,
+                when (inputTarget?.wifi) { true -> "browser"; false -> "bluetooth"; null -> "none" })
         }
         findViewById<TextView>(R.id.remote_touchpad_help).apply {
             visibility = if (inputTarget?.wifi == false) View.VISIBLE else View.GONE

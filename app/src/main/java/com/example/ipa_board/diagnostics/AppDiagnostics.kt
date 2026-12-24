@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
+import java.io.File
+import java.util.concurrent.Executors
 import androidx.core.content.edit
 import com.example.ipa_board.SettingsConstants
 
@@ -49,26 +51,49 @@ object AppDiagnostics {
     internal fun traceImeSelection(stage: DiagnosticStage, snapshot: ImeSelectionSnapshot) =
         reporter.traceImeSelection(stage, snapshot)
 
-    fun getLogFileSize(context: Context): Long {
-        val file = java.io.File(context.filesDir, LOG_FILE_NAME)
-        return if (file.exists()) file.length() else 0L
+    // #76 diagnostic build. Share the existing opt-in, export and clear operations.
+    private val writer = Executors.newSingleThreadExecutor()
+    @Volatile private var epoch = 0L
+    private fun logs(ctx: Context): List<File> {
+        val dir = File(ctx.noBackupFilesDir, "probe76")
+        return listOf(File(ctx.filesDir, LOG_FILE_NAME), File(dir, "mouse.old"),
+            File(dir, "mouse.log"), File(dir, "review.old"), File(dir, "review.log"))
+    }
+    internal fun mouseSummary(summary: String, review: Boolean = false) {
+        val ctx = appContext ?: return
+        if (!isEnabled) return
+        val generation = epoch
+        val line = "Mouse76 ${System.currentTimeMillis()} $summary\n"
+        writer.execute {
+            synchronized(this) {
+                if (!isEnabled || epoch != generation) return@synchronized
+                try {
+                    val dir = File(ctx.noBackupFilesDir, "probe76")
+                    check(dir.isDirectory || dir.mkdirs())
+                    val name = if (review) "review" else "mouse"
+                    val cap = if (review) 262144L else 2097152L
+                    val file = File(dir, "$name.log")
+                    if (file.length() + line.length > cap) check(file.renameTo(File(dir, "$name.old")))
+                    file.appendText(line)
+                } catch (_: Exception) { Log.w(TAG, "Mouse diagnostic write failed") }
+            }
+        }
     }
 
+    fun getLogFileSize(context: Context): Long = logs(context).sumOf { it.length() }
+
     @Synchronized fun clearLogFile(context: Context) {
-        try {
-            val file = java.io.File(context.filesDir, LOG_FILE_NAME)
-            if (file.exists()) file.delete()
-        } catch (_: Exception) {}
+        epoch++
+        logs(context).forEach { try { it.delete() } catch (_: Exception) {} }
     }
 
     fun exportLogFile(context: Context, uri: android.net.Uri): Boolean {
         return try {
-            val file = java.io.File(context.filesDir, LOG_FILE_NAME)
-            if (!file.exists()) return false
+            val files = logs(context).filter { it.isFile }
+            if (files.isEmpty()) return false
             context.contentResolver.openOutputStream(uri)?.use { output ->
-                file.inputStream().use { input -> input.copyTo(output) }
-            }
-            true
+                files.forEach { file -> file.inputStream().use { it.copyTo(output) } }
+            } != null
         } catch (_: Exception) { false }
     }
 

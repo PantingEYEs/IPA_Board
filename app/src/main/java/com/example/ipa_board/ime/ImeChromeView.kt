@@ -1,6 +1,7 @@
 package com.example.ipa_board.ime
 
 import android.R
+import com.example.ipa_board.bluetooth.RouteTiming
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Canvas
@@ -38,7 +39,7 @@ class ImeChromeView(
     internal var onSplitBlankAreaGesture: ((MotionEvent) -> Unit)? = null
         set(value) {
             if (field === value) return
-            cancelSplitBlankAreaGesture()
+            cancelSplitBlankAreaGesture("listenerChanged")
             field = value
         }
 
@@ -51,6 +52,7 @@ class ImeChromeView(
 
         override fun dispatchTouchEvent(event: MotionEvent): Boolean {
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                RouteTiming.stage("host")
                 keySequence = splitActive()
             }
             return if (keySequence) keyTouches.dispatch(event) { super.dispatchTouchEvent(it) }
@@ -66,16 +68,18 @@ class ImeChromeView(
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
-            cancelSplitBlankAreaGesture()
+            cancelSplitBlankAreaGesture("resized")
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
             // Child keys receive DOWN first. Only unclaimed touches reach the keyboard surface.
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                 // No key claimed the first finger. Keep the entire gesture on the surface.
+                RouteTiming.stage("outsideSplit")
                 keySequence = false
-                cancelSplitBlankAreaGesture()
+                cancelSplitBlankAreaGesture("newDown")
                 if (splitLayout.allowBlankAreaGestures && splitActive()) {
+                    RouteTiming.stage(if (onSplitBlankAreaGesture == null) "noHandler" else "blank")
                     activeBlankAreaGesture = onSplitBlankAreaGesture
                     blankAreaGestureDownTime = event.downTime
                 }
@@ -250,16 +254,17 @@ class ImeChromeView(
     }
 
     internal fun setSplitLayout(config: SplitLayoutConfig) {
-        cancelSplitBlankAreaGesture()
+        cancelSplitBlankAreaGesture("layoutChanged")
         splitLayout = config
     }
 
-    private fun cancelSplitBlankAreaGesture() {
+    private fun cancelSplitBlankAreaGesture(reason: String) {
         val handler = activeBlankAreaGesture ?: return
+        RouteTiming.exit(reason)
         activeBlankAreaGesture = null
         val event = MotionEvent.obtain(blankAreaGestureDownTime, SystemClock.uptimeMillis(),
             MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
-        try { handler(event) } finally { event.recycle() }
+        try { handler(event) } finally { event.recycle(); RouteTiming.finish("cancelled") }
     }
 
     fun setKeyboardColors(backgroundColor: Int, symbolColor: Int) {
@@ -309,7 +314,7 @@ class ImeChromeView(
 
     // A hidden or detached window may never receive the final UP/CANCEL.
     private fun endWindowTouches() {
-        cancelSplitBlankAreaGesture()
+        cancelSplitBlankAreaGesture("hidden")
         cancelStatusGesture()
         if (currentPointers.isNotEmpty()) {
             currentPointers.clear()
@@ -503,7 +508,7 @@ class ImeChromeView(
     }
 
     fun showPanel(next: Panel) {
-        if (next != Panel.KEYBOARD) cancelSplitBlankAreaGesture()
+        if (next != Panel.KEYBOARD) cancelSplitBlankAreaGesture("panelChanged")
         onStatusClick = null
         val previous = panel
         panel = next
@@ -670,7 +675,9 @@ class ImeChromeView(
         invalidate()
     }
 
+    internal var timingRemoteEditor = false
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        RouteTiming.input(ev, timingRemoteEditor || onSplitBlankAreaGesture != null)
         if (showPointerLocation) {
             val action = ev.actionMasked
             val pointerIndex = ev.actionIndex
@@ -716,7 +723,10 @@ class ImeChromeView(
             }
             invalidate()
         }
-        return handleStatusTouch(ev) || super.dispatchTouchEvent(ev)
+        val consumed = handleStatusTouch(ev) || super.dispatchTouchEvent(ev)
+        if (ev.actionMasked == MotionEvent.ACTION_UP) RouteTiming.finish("up")
+        if (ev.actionMasked == MotionEvent.ACTION_CANCEL) RouteTiming.finish("cancel")
+        return consumed
     }
 
     override fun onTouchEvent(event: android.view.MotionEvent): Boolean {

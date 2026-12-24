@@ -38,6 +38,9 @@ import com.example.ipa_board.bluetooth.HidKeyboardBackend.Host
 import com.example.ipa_board.bluetooth.HidKeyboardReport
 import com.example.ipa_board.bluetooth.RemoteKeyboardEditText
 import com.example.ipa_board.bluetooth.RemoteTouchpad
+import com.example.ipa_board.bluetooth.RouteTiming
+import com.example.ipa_board.diagnostics.AppDiagnostics
+import com.example.ipa_board.diagnostics.DebugDiagnosticsSettings
 import com.example.ipa_board.ime.ImeChromeView
 import com.example.ipa_board.ime.EngineFeature
 import com.example.ipa_board.ime.EngineSettings
@@ -402,6 +405,48 @@ class BluetoothKeyboardUiTest {
             assertEquals(listOf(listOf(0, 75, 0, 0)), f.backend.mouse)
             pad.send(MotionEvent.ACTION_UP, 3, dx = 75)
             assertEquals(1, f.backend.mouse.size)
+        }
+    }
+
+    @Test fun persistentMouseProbeRetainsZeroReportAfterRecreationAndCanBeDisabled() = withMouseFixture { f ->
+        val journal = java.io.File(context.noBackupFilesDir, "probe76/review.log")
+        val before = if (journal.exists()) journal.readLines().size else 0
+        fun simulate() {
+            val down = MotionEvent.obtain(20L, 20L, MotionEvent.ACTION_DOWN, 0f, 0f, 0)
+            try {
+                RouteTiming.input(down, true)
+                RouteTiming.stage("pad")
+                RouteTiming.exit("noTarget")
+                RouteTiming.finish("up")
+            } finally { down.recycle() }
+        }
+        val prefs = DebugDiagnosticsSettings.preferences(context)
+        val key = DebugDiagnosticsSettings.KEY_ENABLED
+        val previous = prefs.all[key]
+        try {
+            f.onUi { _, _ ->
+                f.connectIncoming()
+                DebugDiagnosticsSettings.setEnabled(context, true)
+                simulate()
+            }
+            val limit = SystemClock.uptimeMillis() + 3000
+            while ((!journal.exists() || journal.readLines().size == before) && SystemClock.uptimeMillis() < limit)
+                SystemClock.sleep(20)
+            f.scenario.recreate()
+            f.onUi { _, _ ->
+                assertTrue(AppDiagnostics.isEnabled)
+                DebugDiagnosticsSettings.setEnabled(context, false)
+                simulate()
+            }
+            f.scenario.recreate()
+            f.onUi { _, _ -> assertFalse(AppDiagnostics.isEnabled) }
+            val rows = journal.readLines().drop(before)
+            assertEquals(1, rows.size)
+            assertTrue(rows.first().contains("reason=noTarget") && rows.first().contains("reports=0"))
+            assertTrue(AppDiagnostics.getLogFileSize(context) >= journal.length())
+        } finally {
+            assertTrue(prefs.edit().apply { restoreValue(key, previous) }.commit())
+            AppDiagnostics.configure(context)
         }
     }
 

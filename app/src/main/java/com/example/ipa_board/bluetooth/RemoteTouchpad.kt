@@ -33,6 +33,7 @@ internal class RemoteTouchpad private constructor(
     private var pendingWheel = 0f
     private var queued = false
     private val frame = Runnable {
+        RouteTiming.frame()
         queued = false
         flush()
     }
@@ -41,7 +42,8 @@ internal class RemoteTouchpad private constructor(
         val action = event.actionMasked
         if (action == MotionEvent.ACTION_DOWN) {
             reset()
-            target = BluetoothKeyboardRuntime.mouseTarget(marker) ?: return
+            RouteTiming.stage("pad")
+            target = BluetoothKeyboardRuntime.mouseTarget(marker) ?: return RouteTiming.exit("noTarget")
             // Keep sensitivity stable until all fingers leave, even if the settings change.
             val settings = BluetoothMouseSettings.load(view.context)
             pointerScale = settings.speedPercent / 100f
@@ -59,7 +61,13 @@ internal class RemoteTouchpad private constructor(
         }
         if (mode == Mode.IDLE) return
         if (action == MotionEvent.ACTION_CANCEL || target !== BluetoothKeyboardRuntime.mouseTarget(marker) ||
-            event.pointerCount > 2) return reset()
+            event.pointerCount > 2) {
+            RouteTiming.exit(if (action == MotionEvent.ACTION_CANCEL) "cancel" else if (event.pointerCount > 2) "extraPointer" else "changedTarget")
+            return reset()
+        }
+        if (action == MotionEvent.ACTION_MOVE) {
+            RouteTiming.move()
+        }
         for (h in 0 until event.historySize) sample(event, h)
         sample(event, -1)
         when (action) {
@@ -116,6 +124,7 @@ internal class RemoteTouchpad private constructor(
         }
         if (first < 0 || (mode == Mode.TWO && second < 0)) return reset()
         if (!moving && !moved(first, originX, originY) && (second < 0 || !moved(second, secondX, secondY))) return
+        RouteTiming.drag()
         moving = true
         canClick = false
         if (mode == Mode.ONE) {
@@ -151,7 +160,10 @@ internal class RemoteTouchpad private constructor(
         val steps = (largest - 1) / HidMouseReport.LIMIT + 1
         for (i in 1..steps) {
             fun delta(v: Int) = v * i / steps - v * (i - 1) / steps
-            if (!sink.send(HidMouseReport.input(0, delta(x), delta(y), delta(wheel)))) return reset()
+            if (!sink.send(HidMouseReport.input(0, delta(x), delta(y), delta(wheel)))) {
+                RouteTiming.exit("unavailable")
+                return reset()
+            }
         }
     }
 

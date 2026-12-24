@@ -1109,6 +1109,8 @@ class IpaBoardService : InputMethodService() {
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        chrome?.timingRemoteEditor = attribute?.packageName == packageName &&
+            attribute.privateImeOptions?.startsWith("com.example.ipa_board.bluetooth_remote:") == true
         chrome?.onSplitBlankAreaGesture = null
         super.onStartInput(attribute, restarting)
         // Android can restart the same editor more than once for one rotation. The original
@@ -1146,6 +1148,7 @@ class IpaBoardService : InputMethodService() {
         applySettings()
         chrome?.let { view ->
             view.onSplitBlankAreaGesture = RemoteTouchpad.forEditor(view, editorInfo)
+            view.timingRemoteEditor = view.onSplitBlankAreaGesture != null
             view.setInputViewActive(true)
         }
         syncClipboardOnInputViewStart()
@@ -1214,6 +1217,7 @@ class IpaBoardService : InputMethodService() {
         super.onFinishInputView(finishingInput)
     }
     override fun onFinishInput() {
+        chrome?.timingRemoteEditor = false
         resizingEditor = null
         chrome?.setInputViewActive(false)
         calculatorSession.reset()

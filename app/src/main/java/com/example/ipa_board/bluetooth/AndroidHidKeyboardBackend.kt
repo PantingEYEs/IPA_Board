@@ -192,7 +192,9 @@ class AndroidHidKeyboardBackend(context: Context) : HidKeyboardBackend {
             report.size != HidMouseReport.INPUT_BYTES) return@guarded false
         val state = HidMouseReport.stateAfter(report)
         // A rejected mouse report need not invalidate the keyboard registration.
+        RouteTiming.sending()
         val accepted = profile?.sendReport(peer.device, HidMouseReport.REPORT_ID, report.copyOf()) == true
+        RouteTiming.report(accepted)
         if (accepted) peer.mouse = state
         accepted
     }
