@@ -49,6 +49,8 @@ class AndroidHidKeyboardBackend(context: Context) : HidKeyboardBackend {
         var connection: Connection? = null
         var input = HidKeyboardReport.input()
         var leds = 0
+        var mouse = HidMouseReport.input()
+        var boot = false
     }
 
     private val peers = linkedMapOf<String, Peer>()
@@ -183,6 +185,18 @@ class AndroidHidKeyboardBackend(context: Context) : HidKeyboardBackend {
         }
     }
 
+    @SuppressLint("MissingPermission")
+    override fun sendMouse(host: Host, report: ByteArray): Boolean = guarded(false, Failure.SEND_FAILED) {
+        val peer = peers[host.address] ?: return@guarded false
+        if (!registered || peer.boot || reportPeer(peer.device) !== peer ||
+            report.size != HidMouseReport.INPUT_BYTES) return@guarded false
+        val state = HidMouseReport.stateAfter(report)
+        // A rejected mouse report need not invalidate the keyboard registration.
+        val accepted = profile?.sendReport(peer.device, HidMouseReport.REPORT_ID, report.copyOf()) == true
+        if (accepted) peer.mouse = state
+        accepted
+    }
+
     @SuppressLint("MissingPermission") // Cleanup individually catches permissions revoked mid-session.
     override fun close() {
         if (closed) return
@@ -202,6 +216,7 @@ class AndroidHidKeyboardBackend(context: Context) : HidKeyboardBackend {
         if (hid != null) {
             for (peer in peers.values.toList()) {
                 if (peer.connection == Connection.CONNECTED || peer.connection == Connection.DISCONNECTING) {
+                    if (!peer.boot) cleanup { hid.sendReport(peer.device, HidMouseReport.REPORT_ID, HidMouseReport.input()) }
                     cleanup { hid.sendReport(peer.device, HidKeyboardReport.REPORT_ID, HidKeyboardReport.input()) }
                 }
                 if (peer.connection != Connection.DISCONNECTED) cleanup { hid.disconnect(peer.device) }
@@ -218,8 +233,8 @@ class AndroidHidKeyboardBackend(context: Context) : HidKeyboardBackend {
     private fun register(hid: BluetoothHidDevice, expected: Long) {
         guarded(false, Failure.REGISTRATION_FAILED) {
             val accepted = hid.registerApp(
-                BluetoothHidDeviceAppSdpSettings("IPA Board", "Bluetooth keyboard", "IPA Board",
-                    BluetoothHidDevice.SUBCLASS1_KEYBOARD, HidKeyboardReport.descriptor),
+                BluetoothHidDeviceAppSdpSettings("IPA Board", "Bluetooth keyboard and mouse", "IPA Board",
+                    BluetoothHidDevice.SUBCLASS1_COMBO, HidKeyboardReport.descriptor),
                 null, null, executor, object : BluetoothHidDevice.Callback() {
                     private fun current() = active(expected) && profile === hid
 
@@ -262,6 +277,8 @@ class AndroidHidKeyboardBackend(context: Context) : HidKeyboardBackend {
                         peer.connection = connection
                         if (connection == Connection.DISCONNECTED) {
                             peer.input = HidKeyboardReport.input()
+                            peer.mouse = HidMouseReport.input()
+                            peer.boot = false
                             val wasSelected = reportHost == device.address
                             val hadLeds = wasSelected && peer.leds != 0
                             peer.leds = 0
@@ -275,7 +292,8 @@ class AndroidHidKeyboardBackend(context: Context) : HidKeyboardBackend {
                         if (!current() || !registered) return
                         guarded(false, Failure.SEND_FAILED) {
                             when {
-                                id.toInt() != HidKeyboardReport.REPORT_ID ->
+                                id.toInt() != HidKeyboardReport.REPORT_ID &&
+                                    (id.toInt() != HidMouseReport.REPORT_ID || peers[device.address]?.boot == true) ->
                                     hid.reportError(device, BluetoothHidDevice.ERROR_RSP_INVALID_RPT_ID)
                                 bufferSize < 0 -> hid.reportError(device, BluetoothHidDevice.ERROR_RSP_INVALID_PARAM)
                                 else -> {
@@ -283,7 +301,9 @@ class AndroidHidKeyboardBackend(context: Context) : HidKeyboardBackend {
                                     if (peer == null) {
                                         hid.reportError(device, BluetoothHidDevice.ERROR_RSP_NOT_READY)
                                     } else {
-                                        val report = when (type) {
+                                        val report = if (id.toInt() == HidMouseReport.REPORT_ID) {
+                                            peer.mouse.takeIf { type == BluetoothHidDevice.REPORT_TYPE_INPUT }
+                                        } else when (type) {
                                             BluetoothHidDevice.REPORT_TYPE_INPUT -> peer.input
                                             BluetoothHidDevice.REPORT_TYPE_OUTPUT -> byteArrayOf(peer.leds.toByte())
                                             else -> null
@@ -323,12 +343,20 @@ class AndroidHidKeyboardBackend(context: Context) : HidKeyboardBackend {
 
                     override fun onSetProtocol(device: BluetoothDevice, protocol: Byte) {
                         if (!current() || !registered) return
-                        // The descriptor uses the same eight-byte input layout in boot and report modes.
+                        // Keep keyboard input available in boot mode. Wheel reports require report mode.
                         if (protocol != BluetoothHidDevice.PROTOCOL_BOOT_MODE &&
                             protocol != BluetoothHidDevice.PROTOCOL_REPORT_MODE) {
                             guarded(false, Failure.SEND_FAILED) {
                                 hid.reportError(device, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ)
                                     .also { if (!it) fail(Failure.SEND_FAILED) }
+                            }
+                        } else {
+                            val peer = peers.getOrPut(device.address) { Peer(device) }
+                            peer.boot = protocol == BluetoothHidDevice.PROTOCOL_BOOT_MODE
+                            peer.mouse = HidMouseReport.input()
+                            guarded(false, Failure.CONNECTION_FAILED) {
+                                callback?.onMouseModeChanged(host(device), !peer.boot)
+                                true
                             }
                         }
                     }
@@ -366,7 +394,11 @@ class AndroidHidKeyboardBackend(context: Context) : HidKeyboardBackend {
 
     private fun publishConnection(device: BluetoothDevice, connection: Connection) {
         guarded(false, Failure.CONNECTION_FAILED) {
-            callback?.onConnectionChanged(host(device), connection)
+            val remote = host(device)
+            callback?.onConnectionChanged(remote, connection)
+            if (connection == Connection.CONNECTED && peers[device.address]?.boot == true) {
+                callback?.onMouseModeChanged(remote, false)
+            }
             true
         }
     }

@@ -71,12 +71,20 @@ class HidKeyboardReportTest {
 
     @Test fun descriptorDeclaresExactlyTheReportsThatTheEncoderProduces() {
         val parsed = parseDescriptor(HidKeyboardReport.descriptor)
-        assertEquals(listOf(Triple(0x01, 0x06, 0x01)), parsed.collections)
+        assertEquals(listOf(Triple(1, 6, 1), Triple(1, 2, 1), Triple(1, 1, 0)), parsed.collections)
         assertEquals(0, parsed.openCollections)
-        assertTrue("The descriptor must not declare a Report ID", parsed.reportIds.isEmpty())
-        assertEquals(0, HidKeyboardReport.REPORT_ID)
-        val inputs = parsed.fields.filter { it.type == 8 }
+        assertEquals(listOf(HidKeyboardReport.REPORT_ID, HidMouseReport.REPORT_ID), parsed.reportIds)
+        assertEquals(1, HidKeyboardReport.REPORT_ID)
+        assertEquals(2, HidMouseReport.REPORT_ID)
+        val mouse = parsed.fields.filter { it.reportId == 2 }
+        assertEquals(3, mouse.size)
+        assertEquals(Field(8, 2, 9, 1, 2, 0, 1, 1, 2, 2), mouse[0])
+        assertEquals(Field(8, 1, 9, 6, 1, 0, 1, null, null, 2), mouse[1])
+        assertEquals(Field(8, 6, 1, 8, 3, -127, 127, null, null, 2, listOf(0x30, 0x31, 0x38)), mouse[2])
+        assertEquals(HidMouseReport.input().size * 8, mouse.sumOf { it.size * it.count })
+        val inputs = parsed.fields.filter { it.type == 8 && it.reportId == 1 }
         val outputs = parsed.fields.filter { it.type == 9 }
+        assertEquals(parsed.fields.size, inputs.size + outputs.size + mouse.size)
         assertEquals(3, inputs.size)
         assertEquals(2, outputs.size)
         assertEquals(64, inputs.sumOf { it.size * it.count })
@@ -91,10 +99,20 @@ class HidKeyboardReportTest {
         assertEquals(HidKeyboardReport.input().size * 8, inputs.sumOf { it.size * it.count })
     }
 
+    @Test fun mouseReadbackKeepsOnlyButtonsAndRejectsOutOfRangeMotion() {
+        val report = HidMouseReport.input(HidMouseReport.RIGHT, -127, 127, -1)
+        assertArrayEquals(bytes(2, 129, 127, 255), report)
+        assertArrayEquals(bytes(2, 0, 0, 0), HidMouseReport.stateAfter(report))
+        assertThrows(IllegalArgumentException::class.java) { HidMouseReport.input(x = -128) }
+        assertThrows(IllegalArgumentException::class.java) { HidMouseReport.input(wheel = 128) }
+        assertThrows(IllegalArgumentException::class.java) { HidMouseReport.input(buttons = 4) }
+    }
+
     private fun bytes(vararg values: Int) = values.map(Int::toByte).toByteArray()
 
     private data class Field(val type: Int, val flags: Int, val page: Int, val size: Int, val count: Int,
-        val minimum: Int, val maximum: Int, val usageMinimum: Int?, val usageMaximum: Int?)
+        val minimum: Int, val maximum: Int, val usageMinimum: Int?, val usageMaximum: Int?,
+        val reportId: Int = 1, val usages: List<Int> = emptyList())
     private data class Descriptor(val fields: List<Field>, val collections: List<Triple<Int, Int, Int>>,
         val reportIds: List<Int>, val openCollections: Int)
 
@@ -108,7 +126,7 @@ class HidKeyboardReportTest {
         var count = 0
         var minimum = 0
         var maximum = 0
-        var usage: Int? = null
+        val usages = mutableListOf<Int>()
         var usageMinimum: Int? = null
         var usageMaximum: Int? = null
         var depth = 0
@@ -125,16 +143,17 @@ class HidKeyboardReportTest {
             when (type) {
                 0 -> {
                     when (tag) {
-                        8, 9 -> fields += Field(tag, value, page, size, count, minimum, maximum, usageMinimum, usageMaximum)
-                        10 -> { collections += Triple(page, requireNotNull(usage), value); depth++ }
+                        8, 9 -> fields += Field(tag, value, page, size, count, minimum, maximum, usageMinimum, usageMaximum,
+                            reportIds.last(), usages.toList())
+                        10 -> { collections += Triple(page, usages.single(), value); depth++ }
                         12 -> { depth--; require(depth >= 0) }
                         else -> error("Unexpected main item")
                     }
-                    usage = null; usageMinimum = null; usageMaximum = null
+                    usages.clear(); usageMinimum = null; usageMaximum = null
                 }
                 1 -> when (tag) {
                     0 -> page = value
-                    1 -> minimum = value
+                    1 -> minimum = if (length == 1) value.toByte().toInt() else value
                     2 -> maximum = value
                     7 -> size = value
                     8 -> reportIds += value
@@ -142,7 +161,7 @@ class HidKeyboardReportTest {
                     else -> error("Unexpected global item")
                 }
                 2 -> when (tag) {
-                    0 -> usage = value
+                    0 -> usages += value
                     1 -> usageMinimum = value
                     2 -> usageMaximum = value
                     else -> error("Unexpected local item")

@@ -11,12 +11,15 @@ import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.RadioGroup
+import android.widget.SeekBar
 import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.widget.SwitchCompat
@@ -28,11 +31,17 @@ import com.example.ipa_board.bluetooth.BluetoothKeyboardActivity
 import com.example.ipa_board.bluetooth.BluetoothKeyboardRuntime
 import com.example.ipa_board.bluetooth.BluetoothKeyboardSession
 import com.example.ipa_board.bluetooth.BluetoothKeyboardSession.Phase
+import com.example.ipa_board.bluetooth.BluetoothMouseSettings
 import com.example.ipa_board.bluetooth.HidKeyboardBackend
 import com.example.ipa_board.bluetooth.HidKeyboardBackend.Connection
 import com.example.ipa_board.bluetooth.HidKeyboardBackend.Host
 import com.example.ipa_board.bluetooth.HidKeyboardReport
 import com.example.ipa_board.bluetooth.RemoteKeyboardEditText
+import com.example.ipa_board.bluetooth.RemoteTouchpad
+import com.example.ipa_board.bluetooth.RouteTiming
+import com.example.ipa_board.diagnostics.AppDiagnostics
+import com.example.ipa_board.diagnostics.DebugDiagnosticsSettings
+import com.example.ipa_board.ime.ImeChromeView
 import com.example.ipa_board.ime.EngineFeature
 import com.example.ipa_board.ime.EngineSettings
 import com.example.ipa_board.ime.PinyinScheme
@@ -57,6 +66,14 @@ class BluetoothKeyboardUiTest {
     private inner class Backend : HidKeyboardBackend {
         lateinit var callback: HidKeyboardBackend.Callback
         val reports = mutableListOf<ByteArray>()
+        val mouse = mutableListOf<List<Int>>()
+        var onMouseReport: (() -> Unit)? = null
+        override fun sendMouse(host: Host, report: ByteArray): Boolean {
+            assertEquals(this@BluetoothKeyboardUiTest.host, host)
+            mouse += report.map { it.toInt() }
+            onMouseReport?.invoke()
+            return true
+        }
         val connections = mutableListOf<Host>()
         val disconnections = mutableListOf<Host>()
         var closeCount = 0
@@ -273,6 +290,384 @@ class BluetoothKeyboardUiTest {
             assertTrue(immediate.isChecked && immediate.isEnabled)
             assertTrue(button(activity, R.id.bluetooth_keyboard_show_ime).isShown)
         }
+    }
+
+    // Zero key layers leave the entire real Split host available for contacts.
+    private class Pad(activity: Activity, editor: RemoteKeyboardEditText) {
+        val chrome = ImeChromeView(activity)
+        val config = SplitLayoutConfig(enabled = true, layers = emptyList(), allowBlankAreaGestures = true)
+        val info = EditorInfo()
+        private var down = 0L
+        private var now = SystemClock.uptimeMillis()
+        private val density = activity.resources.displayMetrics.density
+
+        init {
+            requireNotNull(editor.onCreateInputConnection(info))
+            info.packageName = activity.packageName
+            chrome.setSplitLayout(config)
+            chrome.onSplitBlankAreaGesture = requireNotNull(RemoteTouchpad.forEditor(chrome, info))
+            chrome.setKeyboardHeight((300 * density).toInt())
+            chrome.measure(View.MeasureSpec.makeMeasureSpec((800 * density).toInt(), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            chrome.layout(0, 0, chrome.measuredWidth, chrome.measuredHeight)
+        }
+
+        fun send(action: Int, vararg ids: Int, dx: Int = 0, dy: Int = 0, delay: Long = 10) {
+            now += delay
+            if (action == MotionEvent.ACTION_DOWN) down = now
+            val properties = Array(ids.size) { i -> MotionEvent.PointerProperties().apply {
+                id = ids[i]
+                toolType = MotionEvent.TOOL_TYPE_FINGER
+            } }
+            val coords = Array(ids.size) { i -> MotionEvent.PointerCoords().apply {
+                x = 100f + 10 * ids[i] + dx
+                y = (chrome.keyboardHost.parent as View).top + chrome.keyboardHost.top + 180f + dy
+                pressure = 1f
+                size = 1f
+            } }
+            val event = MotionEvent.obtain(down, now, action, ids.size, properties, coords,
+                0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0)
+            try { chrome.dispatchTouchEvent(event) } finally { event.recycle() }
+        }
+
+        fun twoDown() {
+            send(MotionEvent.ACTION_DOWN, 3)
+            send(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 3, 7)
+        }
+    }
+
+    private fun withMouseFixture(body: (Fixture) -> Unit) {
+        val prefs = BluetoothMouseSettings.preferences(context)
+        val keys = listOf(BluetoothMouseSettings.SPEED, BluetoothMouseSettings.STEP, BluetoothMouseSettings.REVERSE)
+        val before = prefs.all.filterKeys { it in keys }
+        try {
+            assertTrue(prefs.edit().apply { keys.forEach { remove(it) } }.commit())
+            withFixture(withBrowser = false, body)
+        } finally {
+            assertTrue(prefs.edit().apply { keys.forEach { restoreValue(it, before[it]) } }.commit())
+        }
+    }
+
+    @Test fun mouseSettingsPersistAndResetAppliesToNextGestureWithoutReconnection() = withMouseFixture { f ->
+        f.onUi { activity, _ ->
+            fun adjust(id: Int, position: Float) {
+                val slider = activity.findViewById<SeekBar>(id)
+                val args = Bundle().apply {
+                    putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, position)
+                }
+                assertTrue(slider.performAccessibilityAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, args))
+            }
+            adjust(R.id.mouse_speed, 25f) // 150%
+            adjust(R.id.mouse_wheel_step, 20f) // 24 dp
+            activity.findViewById<SwitchCompat>(R.id.mouse_reverse_scroll).performClick()
+        }
+        f.scenario.recreate()
+        f.onUi { activity, _ ->
+            assertEquals(BluetoothMouseSettings(150, 24, true), BluetoothMouseSettings.load(activity))
+            assertEquals(activity.getString(R.string.mouse_speed, 150),
+                activity.findViewById<TextView>(R.id.mouse_speed_label).text.toString())
+            assertTrue(activity.findViewById<SwitchCompat>(R.id.mouse_reverse_scroll).isChecked)
+            f.connectIncoming()
+            val distance = (54 * activity.resources.displayMetrics.density).toInt()
+            with(Pad(activity, directEditor(activity))) {
+                fun scroll() {
+                    twoDown()
+                    send(MotionEvent.ACTION_POINTER_UP, 3, 7, dy = distance)
+                    send(MotionEvent.ACTION_UP, 7, dy = distance)
+                }
+                scroll()
+                send(MotionEvent.ACTION_DOWN, 3)
+                button(activity, R.id.mouse_reset).performClick()
+                send(MotionEvent.ACTION_UP, 3, dx = 80, dy = -40)
+                send(MotionEvent.ACTION_DOWN, 3)
+                send(MotionEvent.ACTION_UP, 3, dx = 80, dy = -40)
+                scroll()
+            }
+            assertEquals(listOf(listOf(0, 0, 0, 2), listOf(0, 120, -60, 0),
+                listOf(0, 80, -40, 0), listOf(0, 0, 0, -4)), f.backend.mouse)
+            assertEquals(BluetoothMouseSettings(), BluetoothMouseSettings.load(activity))
+            assertFalse(activity.findViewById<SwitchCompat>(R.id.mouse_reverse_scroll).isChecked)
+        }
+    }
+
+    @Test fun movementIsDeliveredOnTheNextFrameBeforeLiftAndNotRepeatedOnRelease() = withMouseFixture { f ->
+        lateinit var pad: Pad
+        val frame = CountDownLatch(1)
+        f.onUi { activity, _ ->
+            f.connectIncoming()
+            pad = Pad(activity, directEditor(activity))
+            // Use an attached scheduler, keeping the synthetic Split surface outside the real IME.
+            val window = activity.window.decorView
+            pad.chrome.onSplitBlankAreaGesture = RemoteTouchpad.forEditor(window, pad.info)
+            pad.send(MotionEvent.ACTION_DOWN, 3)
+            pad.send(MotionEvent.ACTION_MOVE, 3, dx = 55)
+            pad.send(MotionEvent.ACTION_MOVE, 3, dx = 75)
+            assertTrue(f.backend.mouse.isEmpty())
+            window.postOnAnimation { frame.countDown() }
+        }
+        assertTrue(frame.await(3, TimeUnit.SECONDS))
+        f.onUi { _, _ ->
+            assertEquals(listOf(listOf(0, 75, 0, 0)), f.backend.mouse)
+            pad.send(MotionEvent.ACTION_UP, 3, dx = 75)
+            assertEquals(1, f.backend.mouse.size)
+        }
+    }
+
+    @Test fun pendingTapReleaseIsLoggedAgainstTheTapAndNotTheNextSwipe() = withMouseFixture { f ->
+        val prefs = DebugDiagnosticsSettings.preferences(context)
+        val key = DebugDiagnosticsSettings.KEY_ENABLED
+        val previous = prefs.all[key]
+        val journal = java.io.File(context.noBackupFilesDir, "probe76/mouse.log")
+        var tap = 0L
+        var swipe = 0L
+        try {
+            f.onUi { activity, _ ->
+                f.connectIncoming()
+                DebugDiagnosticsSettings.setEnabled(context, true)
+                with(Pad(activity, directEditor(activity))) {
+                    val offset = (400 * activity.resources.displayMetrics.density).toInt()
+                    send(MotionEvent.ACTION_DOWN, 3)
+                    tap = RouteTiming.currentId
+                    send(MotionEvent.ACTION_UP, 3)
+                    send(MotionEvent.ACTION_DOWN, 3, dx = offset, delay = 50)
+                    swipe = RouteTiming.currentId
+                    send(MotionEvent.ACTION_UP, 3, dx = offset + 70)
+                }
+            }
+            assertTrue(tap != 0L && swipe != 0L && tap != swipe)
+            val limit = SystemClock.uptimeMillis() + 3000
+            fun rows() = if (journal.exists()) journal.readLines() else emptyList()
+            while (rows().none { " id=$swipe " in it } && SystemClock.uptimeMillis() < limit)
+                SystemClock.sleep(20)
+            val lines = rows()
+            assertTrue(lines.any { "release id=$tap attempts=1 accepted=true" in it })
+            for (id in listOf(tap, swipe)) {
+                val gesture = lines.single { "gesture " in it && " id=$id " in it }
+                assertTrue("reports=1 failed=0" in gesture)
+            }
+        } finally {
+            assertTrue(prefs.edit().apply { restoreValue(key, previous) }.commit())
+            AppDiagnostics.configure(context)
+        }
+    }
+
+    @Test fun persistentMouseProbeRetainsZeroReportAfterRecreationAndCanBeDisabled() = withMouseFixture { f ->
+        val journal = java.io.File(context.noBackupFilesDir, "probe76/review.log")
+        val before = if (journal.exists()) journal.readLines().size else 0
+        fun simulate() {
+            val down = MotionEvent.obtain(20L, 20L, MotionEvent.ACTION_DOWN, 0f, 0f, 0)
+            try {
+                RouteTiming.input(down, true)
+                RouteTiming.stage("pad")
+                RouteTiming.exit("noTarget")
+                RouteTiming.finish("up")
+            } finally { down.recycle() }
+        }
+        val prefs = DebugDiagnosticsSettings.preferences(context)
+        val key = DebugDiagnosticsSettings.KEY_ENABLED
+        val previous = prefs.all[key]
+        try {
+            f.onUi { _, _ ->
+                f.connectIncoming()
+                DebugDiagnosticsSettings.setEnabled(context, true)
+                simulate()
+            }
+            val limit = SystemClock.uptimeMillis() + 3000
+            while ((!journal.exists() || journal.readLines().size == before) && SystemClock.uptimeMillis() < limit)
+                SystemClock.sleep(20)
+            f.scenario.recreate()
+            f.onUi { _, _ ->
+                assertTrue(AppDiagnostics.isEnabled)
+                DebugDiagnosticsSettings.setEnabled(context, false)
+                simulate()
+            }
+            f.scenario.recreate()
+            f.onUi { _, _ -> assertFalse(AppDiagnostics.isEnabled) }
+            val rows = journal.readLines().drop(before)
+            assertEquals(1, rows.size)
+            assertTrue(rows.first().contains("reason=noTarget") && rows.first().contains("reports=0"))
+            assertTrue(AppDiagnostics.getLogFileSize(context) >= journal.length())
+        } finally {
+            assertTrue(prefs.edit().apply { restoreValue(key, previous) }.commit())
+            AppDiagnostics.configure(context)
+        }
+    }
+
+    @Test fun splitMouseClicksAndRelativeMotionWorkInBothEditors() = withMouseFixture() { f ->
+        f.onUi { activity, editor ->
+            f.connectIncoming()
+            val mode = activity.findViewById<SwitchCompat>(R.id.bluetooth_keyboard_immediate)
+            val mouse = f.backend.mouse
+            val release = listOf(0, 0, 0, 0)
+            for (direct in listOf(true, false)) {
+                if (!direct) clickMode(mode)
+                assertEquals(direct, mode.isChecked)
+                with(Pad(activity, if (direct) directEditor(activity) else editor)) {
+                    send(MotionEvent.ACTION_DOWN, 3)
+                    send(MotionEvent.ACTION_UP, 3)
+                    twoDown()
+                    send(MotionEvent.ACTION_POINTER_UP, 3, 7)
+                    send(MotionEvent.ACTION_UP, 7)
+                    assertEquals(listOf(listOf(1, 0, 0, 0), release, listOf(2, 0, 0, 0), release), mouse)
+                    mouse.clear()
+                    send(MotionEvent.ACTION_DOWN, 3)
+                    send(MotionEvent.ACTION_MOVE, 3, dx = 300, dy = -150)
+                    send(MotionEvent.ACTION_UP, 3, dx = 300, dy = -150)
+                    assertTrue(mouse.all { it[0] == 0 && it[3] == 0 && it[1] in 0..127 })
+                    assertEquals(300, mouse.sumOf { it[1] })
+                    assertEquals(-150, mouse.sumOf { it[2] })
+                    mouse.clear()
+                    val distance = (54 * activity.resources.displayMetrics.density).toInt()
+                    twoDown()
+                    send(MotionEvent.ACTION_MOVE, 3, 7, dy = distance)
+                    send(MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                        3, 7, dy = distance)
+                    send(MotionEvent.ACTION_UP, 3, dx = 100, dy = distance)
+                    assertEquals(listOf(listOf(0, 0, 0, -4)), mouse)
+                    mouse.clear()
+                }
+            }
+            assertTrue(f.backend.keyDowns().isEmpty())
+        }
+    }
+
+    @Test fun singleTapReleasesOnTimeoutAndStationaryHoldPressesBeforeMovement() = withMouseFixture { f ->
+        val tap = CountDownLatch(2)
+        val held = CountDownLatch(1)
+        val left = listOf(1, 0, 0, 0)
+        val up = listOf(0, 0, 0, 0)
+        lateinit var pad: Pad
+        f.onUi { activity, _ ->
+            f.connectIncoming()
+            f.backend.onMouseReport = { tap.countDown() }
+            pad = Pad(activity, directEditor(activity))
+            pad.send(MotionEvent.ACTION_DOWN, 3)
+            pad.send(MotionEvent.ACTION_UP, 3)
+            assertEquals(listOf(left), f.backend.mouse)
+        }
+        assertTrue("Single tap never released", tap.await(3, TimeUnit.SECONDS))
+        f.onUi { activity, _ ->
+            assertEquals(listOf(left, up), f.backend.mouse)
+            f.backend.mouse.clear()
+            f.backend.onMouseReport = { held.countDown() }
+            pad = Pad(activity, directEditor(activity))
+            pad.send(MotionEvent.ACTION_DOWN, 3)
+            assertTrue(f.backend.mouse.isEmpty())
+        }
+        assertTrue("No press while stationary", held.await(3, TimeUnit.SECONDS))
+        f.onUi { _, _ ->
+            assertEquals(listOf(left), f.backend.mouse)
+            pad.send(MotionEvent.ACTION_MOVE, 3, dx = 60, delay = 450)
+            pad.send(MotionEvent.ACTION_UP, 3, dx = 65)
+            assertEquals(listOf(left, listOf(1, 65, 0, 0), up), f.backend.mouse)
+        }
+    }
+
+    @Test fun doubleTapClicksTwiceButTapAndDragHoldsOnePressAcrossAllReports() = withMouseFixture { f ->
+        f.onUi { activity, _ ->
+            f.connectIncoming()
+            val mouse = f.backend.mouse
+            val left = listOf(1, 0, 0, 0)
+            val up = listOf(0, 0, 0, 0)
+            with(Pad(activity, directEditor(activity))) {
+                fun tap() {
+                    send(MotionEvent.ACTION_DOWN, 3)
+                    send(MotionEvent.ACTION_UP, 3)
+                }
+                tap()
+                tap()
+                assertEquals(listOf(left, up, left, up), mouse)
+                mouse.clear()
+                tap()
+                send(MotionEvent.ACTION_DOWN, 7, delay = 100)
+                send(MotionEvent.ACTION_MOVE, 7, dx = 340, dy = 60)
+                send(MotionEvent.ACTION_UP, 7, dx = 340, dy = 60)
+                assertEquals(left, mouse.first())
+                assertEquals(up, mouse.last())
+                val drag = mouse.drop(1).dropLast(1)
+                assertTrue(drag.all { it[0] == 1 && it[3] == 0 && it[1] in 1..127 })
+                assertEquals(340, drag.sumOf { it[1] })
+                assertEquals(60, drag.sumOf { it[2] })
+                mouse.clear()
+                tap()
+                send(MotionEvent.ACTION_DOWN, 3)
+                send(MotionEvent.ACTION_UP, 3, delay = 600)
+                assertEquals(listOf(left, up), mouse)
+            }
+        }
+    }
+
+    @Test fun separateContactsAndInterruptionsDoNotLeaveADragActive() = withMouseFixture { f ->
+        f.onUi { activity, _ ->
+            f.connectIncoming()
+            val mouse = f.backend.mouse
+            val left = listOf(1, 0, 0, 0)
+            val up = listOf(0, 0, 0, 0)
+            with(Pad(activity, directEditor(activity))) {
+                fun tap() {
+                    send(MotionEvent.ACTION_DOWN, 3)
+                    send(MotionEvent.ACTION_UP, 3)
+                }
+                for (offset in listOf(0, (400 * activity.resources.displayMetrics.density).toInt())) {
+                    tap()
+                    send(MotionEvent.ACTION_DOWN, 3, dx = offset, delay = if (offset == 0) 200 else 50)
+                    send(MotionEvent.ACTION_UP, 3, dx = offset + 70)
+                    assertEquals(listOf(left, up, listOf(0, 70, 0, 0)), mouse)
+                    mouse.clear()
+                }
+                tap()
+                send(MotionEvent.ACTION_DOWN, 3)
+                send(MotionEvent.ACTION_MOVE, 3, dx = 90)
+                send(MotionEvent.ACTION_CANCEL, 3)
+                assertEquals(listOf(left, up), mouse)
+                mouse.clear()
+                tap()
+                chrome.onSplitBlankAreaGesture = null
+                assertEquals(listOf(left, up), mouse)
+            }
+        }
+    }
+
+    @Test fun splitMouseDiscardsInterruptedGesturesAndNeverReroutesToBrowser() = withFixture { f ->
+        f.onUi { activity, editor ->
+            f.connectIncoming()
+            with(Pad(activity, editor)) {
+                send(MotionEvent.ACTION_DOWN, 3)
+                send(MotionEvent.ACTION_MOVE, 3, dx = 60)
+                send(MotionEvent.ACTION_CANCEL, 3)
+                send(MotionEvent.ACTION_DOWN, 3)
+                // Between a short tap and a stationary long press.
+                send(MotionEvent.ACTION_UP, 3, delay = 300)
+                twoDown()
+                send(MotionEvent.ACTION_POINTER_DOWN or (2 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 3, 7, 9)
+                send(MotionEvent.ACTION_CANCEL, 3, 7, 9)
+                twoDown()
+                send(MotionEvent.ACTION_POINTER_UP, 3, 7, dx = 100)
+                send(MotionEvent.ACTION_UP, 7, dx = 100)
+                chrome.setSplitLayout(config.copy(allowBlankAreaGestures = false))
+                send(MotionEvent.ACTION_DOWN, 3)
+                send(MotionEvent.ACTION_UP, 3)
+                chrome.setSplitLayout(config)
+                send(MotionEvent.ACTION_DOWN, 3)
+                selectDevice(activity, 1)
+                selectDevice(activity, 0)
+                send(MotionEvent.ACTION_UP, 3)
+                selectDevice(activity, 1)
+                send(MotionEvent.ACTION_DOWN, 3)
+                send(MotionEvent.ACTION_UP, 3)
+                assertTrue(f.backend.mouse.isEmpty())
+                selectDevice(activity, 0)
+                send(MotionEvent.ACTION_DOWN, 3)
+                send(MotionEvent.ACTION_UP, 3)
+                assertEquals(listOf(listOf(1, 0, 0, 0)), f.backend.mouse)
+                chrome.setInputViewActive(false)
+                assertEquals(listOf(0, 0, 0, 0), f.backend.mouse.last())
+                assertEquals(2, f.backend.mouse.size)
+                info.packageName = "example.foreign"
+                assertNull(RemoteTouchpad.forEditor(chrome, info))
+            }
+        }
+        assertTrue(requireNotNull(f.browser).receivedInput().isEmpty())
     }
 
     @Test fun aSingleBluetoothDeviceReceivesCommittedTextWithoutASendButton() = withFixture(withBrowser = false) { f ->
