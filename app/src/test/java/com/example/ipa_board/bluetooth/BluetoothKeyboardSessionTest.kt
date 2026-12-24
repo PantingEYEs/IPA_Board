@@ -72,9 +72,12 @@ class BluetoothKeyboardSessionTest {
         }
         val mouseReports = mutableListOf<Sent>()
         var rejectMouse = false
+        var duringMouseSend: (() -> Unit)? = null
         override fun sendMouse(host: Host, report: ByteArray): Boolean {
-            mouseReports += Sent(host, report.copyOf(), !rejectMouse)
-            return !rejectMouse
+            val accepted = !rejectMouse
+            mouseReports += Sent(host, report.copyOf(), accepted)
+            duringMouseSend?.invoke()
+            return accepted
         }
         override fun close() { closes++; events += "close" }
     }
@@ -150,6 +153,79 @@ class BluetoothKeyboardSessionTest {
             assertFalse(target.send(HidMouseReport.input()))
             assertEquals(3, radio.mouseReports.size)
         }
+    }
+
+    @Test fun rejectedReleaseRetriesOnlyTheNeutralReportOnTheOriginalHost() {
+        val f = Fixture()
+        val radio = f.connected(host)
+        val session = f.session
+        session.selectMouse("editor", host.address)
+        val target = requireNotNull(session.mouseTarget("editor"))
+        assertTrue(target.send(HidMouseReport.input(HidMouseReport.LEFT, x = 8)))
+        radio.rejectMouse = true
+        radio.duringMouseSend = { radio.rejectMouse = false }
+        assertTrue(target.send(HidMouseReport.input()))
+        assertEquals(listOf(true, false, true), radio.mouseReports.map { it.accepted })
+        for (report in radio.mouseReports.drop(1)) {
+            assertEquals(host, report.host)
+            assertArrayEquals(ByteArray(4), report.bytes)
+        }
+        assertTrue(target.send(HidMouseReport.input(x = 3)))
+        session.setInputEnabled(false)
+        assertEquals(4, radio.mouseReports.size)
+    }
+
+    @Test fun repeatedReleaseFailureBlocksFurtherMouseSelectionButNotTyping() {
+        for (changeTarget in listOf(false, true)) {
+            val f = Fixture()
+            val radio = f.connected(host)
+            val session = f.session
+            session.selectMouse("editor", host.address)
+            val target = requireNotNull(session.mouseTarget("editor"))
+            assertTrue(target.send(HidMouseReport.input(HidMouseReport.LEFT)))
+            radio.rejectMouse = true
+            if (changeTarget) session.selectMouse("next", host.address)
+            else assertFalse(target.send(HidMouseReport.input()))
+            assertFalse(session.state.mouseAvailable)
+            assertEquals(Phase.CONNECTED, session.state.phase)
+            session.selectMouse("next", host.address)
+            assertNull(session.mouseTarget("next"))
+            assertFalse(target.send(HidMouseReport.input()))
+            assertTrue(session.tap(4))
+            assertEquals(listOf(true, false, false), radio.mouseReports.map { it.accepted })
+            radio.mouseReports.drop(1).forEach { assertArrayEquals(ByteArray(4), it.bytes) }
+        }
+    }
+
+    @Test fun disconnectWhileDraggingDoesNotRetryOnAClosingConnection() {
+        val f = Fixture()
+        val radio = f.connected(host)
+        f.session.selectMouse("editor", host.address)
+        val target = requireNotNull(f.session.mouseTarget("editor"))
+        assertTrue(target.send(HidMouseReport.input(HidMouseReport.LEFT)))
+        radio.rejectMouse = true
+        radio.callback.onConnectionChanged(host, Connection.DISCONNECTED)
+        assertEquals(Phase.ERROR, f.session.state.phase)
+        assertEquals(listOf(true, false), radio.mouseReports.map { it.accepted })
+        assertArrayEquals(ByteArray(4), radio.mouseReports.last().bytes)
+    }
+
+    @Test fun disconnectDuringRejectedReleaseDoesNotRetryOrAffectNewConnection() {
+        val f = Fixture()
+        val radio = f.connected(host)
+        f.session.selectMouse("editor", host.address)
+        val old = requireNotNull(f.session.mouseTarget("editor"))
+        assertTrue(old.send(HidMouseReport.input(HidMouseReport.LEFT)))
+        radio.rejectMouse = true
+        radio.duringMouseSend = { radio.callback.onConnectionChanged(host, Connection.DISCONNECTED) }
+        assertFalse(old.send(HidMouseReport.input()))
+        assertEquals(Phase.ERROR, f.session.state.phase)
+        assertEquals(2, radio.mouseReports.size)
+        val next = f.connected(otherHost)
+        f.session.selectMouse("editor", otherHost.address)
+        assertFalse(old.send(HidMouseReport.input()))
+        assertTrue(next.mouseReports.isEmpty())
+        assertTrue(requireNotNull(f.session.mouseTarget("editor")).send(HidMouseReport.input(x = 1)))
     }
 
     @Test fun bootModeAndRejectedMouseReportsDoNotDisableTyping() {

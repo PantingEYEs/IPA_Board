@@ -388,6 +388,7 @@ class BluetoothKeyboardActivity : Activity() {
         // Both the draft and immediate editors share this target. Typing never gates pointer input.
         if (BluetoothKeyboardRuntime.observer === observer) {
             session.selectMouse(markerToken, inputTarget?.takeIf { resumed && !it.wifi }?.id)
+            if (session.state !== state) return // A rejected release already triggered a fresh render.
             MouseJournal.transition(state.phase.name, state.mouseAvailable, resumed,
                 when (inputTarget?.wifi) { true -> "browser"; false -> "bluetooth"; null -> "none" })
         }

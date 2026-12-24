@@ -413,6 +413,44 @@ class BluetoothKeyboardUiTest {
         }
     }
 
+    @Test fun pendingTapReleaseIsLoggedAgainstTheTapAndNotTheNextSwipe() = withMouseFixture { f ->
+        val prefs = DebugDiagnosticsSettings.preferences(context)
+        val key = DebugDiagnosticsSettings.KEY_ENABLED
+        val previous = prefs.all[key]
+        val journal = java.io.File(context.noBackupFilesDir, "probe76/mouse.log")
+        var tap = 0L
+        var swipe = 0L
+        try {
+            f.onUi { activity, _ ->
+                f.connectIncoming()
+                DebugDiagnosticsSettings.setEnabled(context, true)
+                with(Pad(activity, directEditor(activity))) {
+                    val offset = (400 * activity.resources.displayMetrics.density).toInt()
+                    send(MotionEvent.ACTION_DOWN, 3)
+                    tap = RouteTiming.currentId
+                    send(MotionEvent.ACTION_UP, 3)
+                    send(MotionEvent.ACTION_DOWN, 3, dx = offset, delay = 50)
+                    swipe = RouteTiming.currentId
+                    send(MotionEvent.ACTION_UP, 3, dx = offset + 70)
+                }
+            }
+            assertTrue(tap != 0L && swipe != 0L && tap != swipe)
+            val limit = SystemClock.uptimeMillis() + 3000
+            fun rows() = if (journal.exists()) journal.readLines() else emptyList()
+            while (rows().none { " id=$swipe " in it } && SystemClock.uptimeMillis() < limit)
+                SystemClock.sleep(20)
+            val lines = rows()
+            assertTrue(lines.any { "release id=$tap attempts=1 accepted=true" in it })
+            for (id in listOf(tap, swipe)) {
+                val gesture = lines.single { "gesture " in it && " id=$id " in it }
+                assertTrue("reports=1 failed=0" in gesture)
+            }
+        } finally {
+            assertTrue(prefs.edit().apply { restoreValue(key, previous) }.commit())
+            AppDiagnostics.configure(context)
+        }
+    }
+
     @Test fun persistentMouseProbeRetainsZeroReportAfterRecreationAndCanBeDisabled() = withMouseFixture { f ->
         val journal = java.io.File(context.noBackupFilesDir, "probe76/review.log")
         val before = if (journal.exists()) journal.readLines().size else 0

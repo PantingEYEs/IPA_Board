@@ -4,7 +4,7 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import com.example.ipa_board.diagnostics.AppDiagnostics
 
-// Diagnostic build only. Counters and timing, never keyboard content.
+// Opt-in diagnostics. Counters and timing, never keyboard content.
 internal object MouseJournal {
     private var state = "idle"
     private var bluetooth = false
@@ -21,7 +21,10 @@ internal object MouseJournal {
 
 internal object RouteTiming {
     private var active: Trace? = null
-    private class Trace(ev: MotionEvent) {
+    val currentId: Long get() = active?.id ?: 0L
+
+    internal class Trace(ev: MotionEvent) {
+        val id = System.nanoTime()
         val start = SystemClock.uptimeMillis()
         val downDelay = start - ev.downTime
         var route = "root"
@@ -37,7 +40,6 @@ internal object RouteTiming {
         var reports = 0
         var failed = 0
         var reason = "none"
-        var sendTime = 0L
         var maxCostUs = 0L
         var lastInput = -1L
         var lastFrame = -1L
@@ -74,29 +76,40 @@ internal object RouteTiming {
         if (t.firstFrame < 0) t.firstFrame = now else t.frameGap = maxOf(t.frameGap, now - t.lastFrame)
         t.lastFrame = now
     }
-    fun sending() {
-        val t = active ?: return
+    // Measure at the session boundary so rejected reports and cleanup sends are covered.
+    inline fun measureSend(owner: Long, send: () -> Boolean): Boolean {
+        val t = active?.takeIf { it.id == owner } ?: return send()
         val now = t.elapsed()
         if (t.firstSend < 0) t.firstSend = now else {
             t.sendGap = maxOf(t.sendGap, now - t.lastSend)
             if (now - t.lastSend >= 50) t.slow++
         }
         t.lastSend = now
-        t.sendTime = System.nanoTime()
-    }
-    fun report(ok: Boolean) {
-        val t = active ?: return
-        t.maxCostUs = maxOf(t.maxCostUs, (System.nanoTime() - t.sendTime) / 1000L)
+        val start = System.nanoTime()
+        val ok = send()
+        t.maxCostUs = maxOf(t.maxCostUs, (System.nanoTime() - start) / 1000L)
         if (ok) {
             if (t.reports++ == 0) t.firstReturn = t.elapsed()
         } else t.failed++
+        return ok
     }
+
+    // A tap ends before its button is released. Link the outcome to the original
+    // press without extending the gesture duration or charging a later gesture.
+    fun release(owner: Long, attempts: Int, accepted: Boolean) {
+        if (owner == 0L) return
+        val review = !accepted || attempts > 1
+        if (review || owner != currentId) {
+            AppDiagnostics.mouseSummary("release id=$owner attempts=$attempts accepted=$accepted", review)
+        }
+    }
+
     fun finish(end: String) {
         val t = active ?: return
         active = null
         if (t.route != "pad" && t.reason == "none" && (t.moves < 2 || t.elapsed() < 100)) return
         with(t) {
-            AppDiagnostics.mouseSummary("gesture dur=${elapsed()} delay=$downDelay route=$route end=$end reason=$reason " +
+            AppDiagnostics.mouseSummary("gesture dur=${elapsed()} id=$id delay=$downDelay route=$route end=$end reason=$reason " +
                 "n=$maxFingers moves=$moves routed=$delivered event=$eventMove move=$firstMove drag=$firstDrag " +
                 "frame=$firstFrame send=$firstSend returned=$firstReturn reports=$reports failed=$failed " +
                 "inputGap=$inputGap frameGap=$frameGap sendGap=$sendGap slow=$slow costUs=$maxCostUs",

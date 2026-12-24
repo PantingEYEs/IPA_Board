@@ -31,35 +31,60 @@ class BluetoothKeyboardSession(
     private var mouse: MouseTarget? = null
 
     internal inner class MouseTarget(val marker: String, private val host: Host) {
+        private val connectionGeneration = generation
         private var pressed = false
+        private var pressId = 0L
 
-        fun releaseButtons() {
-            if (!pressed) return
+        // Only retry a neutral report, synchronously, on the original connection.
+        // Detach ownership before sending: a failure can synchronously close the session.
+        fun releaseButtons(): Boolean {
+            if (!pressed) return true
             pressed = false
-            backend?.sendMouse(host, HidMouseReport.input())
+            val owner = pressId
+            pressId = 0L
+            val link = backend ?: return false
+            val selection = mouse
+            val neutral = HidMouseReport.input()
+            var attempts = 1
+            var accepted = RouteTiming.measureSend(owner) { link.sendMouse(host, neutral) }
+            if (!accepted && generation == connectionGeneration && backend === link && mouse === selection &&
+                state.phase == Phase.CONNECTED && state.mouseAvailable) {
+                attempts++
+                accepted = RouteTiming.measureSend(owner) { link.sendMouse(host, neutral) }
+            }
+            RouteTiming.release(owner, attempts, accepted)
+            return accepted
         }
 
         fun send(report: ByteArray): Boolean {
             val link = backend ?: return false
             if (this !== mouse || !inputEnabled || state.phase != Phase.CONNECTED) return false
-            if (link.sendMouse(host, report)) {
-                pressed = report[0].toInt() != 0
-                return this === mouse
+            val buttonsDown = report[0].toInt() != 0
+            val owner = RouteTiming.currentId
+            val releasing = pressed && !buttonsDown && report.all { it == 0.toByte() }
+            val accepted = if (releasing) releaseButtons() else RouteTiming.measureSend(owner) { link.sendMouse(host, report) }
+            if (this !== mouse) return false
+            if (accepted) {
+                if (buttonsDown && !pressed) pressId = owner
+                pressed = buttonsDown
+                return true
             }
-            if (this === mouse) {
-                mouse = null
-                link.sendMouse(host, HidMouseReport.input())
-                if (backend === link) publish(state.copy(mouseAvailable = false))
-            }
+            mouse = null
+            if (pressed) releaseButtons()
+            else if (!releasing) RouteTiming.measureSend(owner) { link.sendMouse(host, HidMouseReport.input()) }
+            if (backend === link) publish(state.copy(mouseAvailable = false))
             return false
         }
     }
 
-    // A drag or a pending tap may still own the button when the editor loses its target.
+    // Invalidate the lease before cleanup so a stale timer cannot release a new target.
     private fun clearMouse() {
-        val previous = mouse
+        val previous = mouse ?: return
         mouse = null
-        previous?.releaseButtons()
+        val expected = generation
+        if (!previous.releaseButtons() && generation == expected && mouse == null) {
+            publish(state.copy(mouseAvailable = false))
+        }
     }
 
     internal fun selectMouse(marker: String, address: String?) {
@@ -69,7 +94,9 @@ class BluetoothKeyboardSession(
             clearMouse()
         } else if (mouse?.marker != marker) {
             clearMouse()
-            if (state.phase == Phase.CONNECTED) mouse = MouseTarget(marker, host)
+            if (state.phase == Phase.CONNECTED && state.mouseAvailable && state.host === host && inputEnabled) {
+                mouse = MouseTarget(marker, host)
+            }
         }
     }
 
@@ -204,7 +231,9 @@ class BluetoothKeyboardSession(
 
     private fun dispose() {
         ++generation
-        clearMouse()
+        val previous = mouse
+        mouse = null
+        previous?.releaseButtons()
         cancelTimer()
         val old = backend
         backend = null
