@@ -14,10 +14,12 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.RadioGroup
+import android.widget.SeekBar
 import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.widget.SwitchCompat
@@ -29,6 +31,7 @@ import com.example.ipa_board.bluetooth.BluetoothKeyboardActivity
 import com.example.ipa_board.bluetooth.BluetoothKeyboardRuntime
 import com.example.ipa_board.bluetooth.BluetoothKeyboardSession
 import com.example.ipa_board.bluetooth.BluetoothKeyboardSession.Phase
+import com.example.ipa_board.bluetooth.BluetoothMouseSettings
 import com.example.ipa_board.bluetooth.HidKeyboardBackend
 import com.example.ipa_board.bluetooth.HidKeyboardBackend.Connection
 import com.example.ipa_board.bluetooth.HidKeyboardBackend.Host
@@ -325,7 +328,84 @@ class BluetoothKeyboardUiTest {
         }
     }
 
-    @Test fun splitMouseClicksAndRelativeMotionWorkInBothEditors() = withFixture(withBrowser = false) { f ->
+    private fun withMouseFixture(body: (Fixture) -> Unit) {
+        val prefs = BluetoothMouseSettings.preferences(context)
+        val keys = listOf(BluetoothMouseSettings.SPEED, BluetoothMouseSettings.STEP, BluetoothMouseSettings.REVERSE)
+        val before = prefs.all.filterKeys { it in keys }
+        try {
+            assertTrue(prefs.edit().apply { keys.forEach { remove(it) } }.commit())
+            withFixture(withBrowser = false, body)
+        } finally {
+            assertTrue(prefs.edit().apply { keys.forEach { restoreValue(it, before[it]) } }.commit())
+        }
+    }
+
+    @Test fun mouseSettingsPersistAndResetAppliesToNextGestureWithoutReconnection() = withMouseFixture { f ->
+        f.onUi { activity, _ ->
+            fun adjust(id: Int, position: Float) {
+                val slider = activity.findViewById<SeekBar>(id)
+                val args = Bundle().apply {
+                    putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, position)
+                }
+                assertTrue(slider.performAccessibilityAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, args))
+            }
+            adjust(R.id.mouse_speed, 25f) // 150%
+            adjust(R.id.mouse_wheel_step, 20f) // 24 dp
+            activity.findViewById<SwitchCompat>(R.id.mouse_reverse_scroll).performClick()
+        }
+        f.scenario.recreate()
+        f.onUi { activity, _ ->
+            assertEquals(BluetoothMouseSettings(150, 24, true), BluetoothMouseSettings.load(activity))
+            assertEquals(activity.getString(R.string.mouse_speed, 150),
+                activity.findViewById<TextView>(R.id.mouse_speed_label).text.toString())
+            assertTrue(activity.findViewById<SwitchCompat>(R.id.mouse_reverse_scroll).isChecked)
+            f.connectIncoming()
+            val distance = (54 * activity.resources.displayMetrics.density).toInt()
+            with(Pad(activity, directEditor(activity))) {
+                fun scroll() {
+                    twoDown()
+                    send(MotionEvent.ACTION_POINTER_UP, 3, 7, dy = distance)
+                    send(MotionEvent.ACTION_UP, 7, dy = distance)
+                }
+                scroll()
+                send(MotionEvent.ACTION_DOWN, 3)
+                button(activity, R.id.mouse_reset).performClick()
+                send(MotionEvent.ACTION_UP, 3, dx = 80, dy = -40)
+                send(MotionEvent.ACTION_DOWN, 3)
+                send(MotionEvent.ACTION_UP, 3, dx = 80, dy = -40)
+                scroll()
+            }
+            assertEquals(listOf(listOf(0, 0, 0, 2), listOf(0, 120, -60, 0),
+                listOf(0, 80, -40, 0), listOf(0, 0, 0, -4)), f.backend.mouse)
+            assertEquals(BluetoothMouseSettings(), BluetoothMouseSettings.load(activity))
+            assertFalse(activity.findViewById<SwitchCompat>(R.id.mouse_reverse_scroll).isChecked)
+        }
+    }
+
+    @Test fun movementIsDeliveredOnTheNextFrameBeforeLiftAndNotRepeatedOnRelease() = withMouseFixture { f ->
+        lateinit var pad: Pad
+        val frame = CountDownLatch(1)
+        f.onUi { activity, _ ->
+            f.connectIncoming()
+            pad = Pad(activity, directEditor(activity))
+            // Use an attached scheduler, keeping the synthetic Split surface outside the real IME.
+            val window = activity.window.decorView
+            pad.chrome.onSplitBlankAreaGesture = RemoteTouchpad.forEditor(window, pad.info)
+            pad.send(MotionEvent.ACTION_DOWN, 3)
+            pad.send(MotionEvent.ACTION_MOVE, 3, dx = 55)
+            pad.send(MotionEvent.ACTION_MOVE, 3, dx = 75)
+            assertTrue(f.backend.mouse.isEmpty())
+            window.postOnAnimation { frame.countDown() }
+        }
+        assertTrue(frame.await(3, TimeUnit.SECONDS))
+        f.onUi { _, _ ->
+            assertEquals(listOf(listOf(0, 75, 0, 0)), f.backend.mouse)
+            pad.send(MotionEvent.ACTION_UP, 3, dx = 75)
+            assertEquals(1, f.backend.mouse.size)
+        }
+    }
+
+    @Test fun splitMouseClicksAndRelativeMotionWorkInBothEditors() = withMouseFixture() { f ->
         f.onUi { activity, editor ->
             f.connectIncoming()
             val mode = activity.findViewById<SwitchCompat>(R.id.bluetooth_keyboard_immediate)
@@ -355,7 +435,7 @@ class BluetoothKeyboardUiTest {
                     send(MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),
                         3, 7, dy = distance)
                     send(MotionEvent.ACTION_UP, 3, dx = 100, dy = distance)
-                    assertEquals(listOf(listOf(0, 0, 0, -2)), mouse)
+                    assertEquals(listOf(listOf(0, 0, 0, -4)), mouse)
                     mouse.clear()
                 }
             }

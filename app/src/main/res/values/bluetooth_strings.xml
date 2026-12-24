@@ -71,4 +71,10 @@
     <string name="bluetooth_keyboard_background_help">Leaving this screen pauses sending and releases held keys. The app does not keep the connection alive or reconnect automatically; the system may disconnect it in the background.</string>
     <string name="remote_touchpad_help">Enable “Allow gestures in blank areas” on a Split page. In a gap, slide or tap with one finger to move or left-click, or with two fingers to scroll or right-click.</string>
     <string name="remote_touchpad_unavailable">Mouse input is unavailable on this connection. Keyboard input is still enabled.</string>
+    <string name="mouse_title">Bluetooth Mouse</string>
+    <string name="mouse_speed">Pointer speed · %1$d%%</string>
+    <string name="mouse_wheel_step">Wheel step · %1$d dp</string>
+    <string name="mouse_wheel_help">Two-finger travel per wheel tick. A smaller step scrolls faster.</string>
+    <string name="mouse_reverse_scroll">Reverse scrolling</string>
+    <string name="mouse_reset">Reset mouse settings</string>
 </resources>

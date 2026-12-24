@@ -15,7 +15,8 @@ internal class RemoteTouchpad private constructor(
     private var mode = Mode.IDLE
     private var target: BluetoothKeyboardSession.MouseTarget? = null
     private val slop = ViewConfiguration.get(view.context).scaledTouchSlop.toFloat()
-    private val wheelStep = 24f * view.resources.displayMetrics.density
+    private var pointerScale = 1f
+    private var wheelStep = 1f
     private var startTime = 0L
     private var canClick = false
     private var moving = false
@@ -41,6 +42,11 @@ internal class RemoteTouchpad private constructor(
         if (action == MotionEvent.ACTION_DOWN) {
             reset()
             target = BluetoothKeyboardRuntime.mouseTarget(marker) ?: return
+            // Keep sensitivity stable until all fingers leave, even if the settings change.
+            val settings = BluetoothMouseSettings.load(view.context)
+            pointerScale = settings.speedPercent / 100f
+            wheelStep = settings.wheelStepDp * view.resources.displayMetrics.density *
+                (if (settings.reverseScroll) -1f else 1f)
             mode = Mode.ONE
             firstId = event.getPointerId(0)
             startTime = event.eventTime
@@ -113,8 +119,8 @@ internal class RemoteTouchpad private constructor(
         moving = true
         canClick = false
         if (mode == Mode.ONE) {
-            pendingX += x(first) - lastX
-            pendingY += y(first) - lastY
+            pendingX += (x(first) - lastX) * pointerScale
+            pendingY += (y(first) - lastY) * pointerScale
             lastX = x(first)
             lastY = y(first)
         } else {
@@ -122,7 +128,11 @@ internal class RemoteTouchpad private constructor(
             pendingWheel += (lastY - center) / wheelStep
             lastY = center
         }
-        if (!queued) queued = view.postDelayed(frame, 16)
+        // Batch samples at display cadence without starting a new 16 ms delay after each batch.
+        if (!queued) {
+            queued = true
+            view.postOnAnimation(frame)
+        }
     }
 
     /** Coalesce motion, retain fractions, and split long deltas into signed HID bytes. */

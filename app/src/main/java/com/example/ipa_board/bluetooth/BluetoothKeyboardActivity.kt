@@ -92,6 +92,7 @@ class BluetoothKeyboardActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_bluetooth_keyboard)
+        bindBluetoothMouseSettings()
         remoteSettings = RemoteSettingsSharing(this, ::updateControls)
         session = BluetoothKeyboardRuntime.session(applicationContext)
         editor = findViewById(R.id.bluetooth_keyboard_editor)
