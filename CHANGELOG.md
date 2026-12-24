@@ -4,6 +4,9 @@
 
 Android `versionName = 0.0.4-dev`、`versionCode = 4`；范围见 [开发计划](docs/0.0.4-development-plan.md)。
 
+- [PR #93](https://github.com/PantingEYEs/IPA_Board/pull/93) 将蓝牙触控板合入 [#74](https://github.com/PantingEYEs/IPA_Board/issues/74) 开发分支（`5809477`），关闭 [#76](https://github.com/PantingEYEs/IPA_Board/issues/76)。本次 `0.0.4-dev` 仅记录进度，触控板随 #74 后续合入。
+- 在 **Remote** 选中蓝牙设备并开启 Split 留白手势后，可从键盘中央或两侧留白单指移动、轻点左击，双指轻点右击、上下滑动滚动。支持长按或双击后拖拽，抬手松开。**Bluetooth Mouse** 可调节指针速度、滚轮步长（默认 12 dp）和滚动方向。触控板独立于 **Send immediately**。
+
 - [PR #88](https://github.com/PantingEYEs/IPA_Board/pull/88) 修复地球拼音在混合输入中因斜杠丢失中文候选的问题。ASCII 标点不再指定声调，单引号仍可分隔音节。可直接输入 `ˉˊˇˋ˙`，或在展开候选页的 **Filters** 中选择末音节声调。Rime 连接完成后，已打开的菜单会自动更新。
 - **Filters** 按当前键盘页明确绑定并启用的功能显示。中文可叠加简繁、首个汉字的笔顺、部首、总笔画和声调筛选，日文可筛平假名、片假名及含汉字候选，英文可筛精确匹配、补全及纠错。替代文字随原候选追加。API 35 ARM64 模拟器专项 63/63 通过，[#70](https://github.com/PantingEYEs/IPA_Board/issues/70) 保持开放，继续实机试用。
 
