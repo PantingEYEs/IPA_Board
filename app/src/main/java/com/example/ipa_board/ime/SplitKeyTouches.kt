@@ -15,7 +15,7 @@ internal class SplitKeyTouches(private val host: ViewGroup) {
     private var properties = emptyArray<MotionEvent.PointerProperties>()
     private var coordinates = emptyArray<MotionEvent.PointerCoords>()
 
-    private fun hitsKey(x: Float, y: Float): Boolean {
+    fun hitsKey(x: Float, y: Float): Boolean {
         // Use the actual clipped and reflowed rows, including unassigned key cells.
         for (r in 0 until host.childCount) {
             val row = host.getChildAt(r) as? ViewGroup ?: continue

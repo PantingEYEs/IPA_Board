@@ -31,10 +31,21 @@ class BluetoothKeyboardSession(
     private var mouse: MouseTarget? = null
 
     internal inner class MouseTarget(val marker: String, private val host: Host) {
+        private var pressed = false
+
+        fun releaseButtons() {
+            if (!pressed) return
+            pressed = false
+            backend?.sendMouse(host, HidMouseReport.input())
+        }
+
         fun send(report: ByteArray): Boolean {
             val link = backend ?: return false
             if (this !== mouse || !inputEnabled || state.phase != Phase.CONNECTED) return false
-            if (link.sendMouse(host, report)) return this === mouse
+            if (link.sendMouse(host, report)) {
+                pressed = report[0].toInt() != 0
+                return this === mouse
+            }
             if (this === mouse) {
                 mouse = null
                 link.sendMouse(host, HidMouseReport.input())
@@ -44,13 +55,21 @@ class BluetoothKeyboardSession(
         }
     }
 
+    // A drag or a pending tap may still own the button when the editor loses its target.
+    private fun clearMouse() {
+        val previous = mouse
+        mouse = null
+        previous?.releaseButtons()
+    }
+
     internal fun selectMouse(marker: String, address: String?) {
         val host = state.host
         if (address == null || host == null || host.address != address || !inputEnabled ||
             state.phase != Phase.CONNECTED || !state.mouseAvailable) {
-            mouse = null
+            clearMouse()
         } else if (mouse?.marker != marker) {
-            mouse = MouseTarget(marker, host)
+            clearMouse()
+            if (state.phase == Phase.CONNECTED) mouse = MouseTarget(marker, host)
         }
     }
 
@@ -166,7 +185,7 @@ class BluetoothKeyboardSession(
     fun setInputEnabled(enabled: Boolean) {
         inputEnabled = enabled
         if (!enabled) {
-            mouse = null
+            clearMouse()
             releaseKeys()
         }
     }
@@ -184,8 +203,8 @@ class BluetoothKeyboardSession(
     }
 
     private fun dispose() {
-        mouse = null
         ++generation
+        clearMouse()
         cancelTimer()
         val old = backend
         backend = null

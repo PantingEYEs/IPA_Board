@@ -232,7 +232,7 @@ class SplitKeyboardRenderingTest {
                     SplitLayer(SplitPosition.RIGHT, widthDp = 200.0)))
             val page = KeyboardLayout("Blank touch", listOf(RowLayout(1f, listOf(KeySlot(1f, "a")))))
             val events = mutableListOf<Pair<Int, Float>>()
-            val handler: (MotionEvent) -> Unit = { events += it.actionMasked to it.x }
+            val handler = ImeChromeView.SplitGesture { events += it.actionMasked to it.x }
             chrome.onSplitBlankAreaGesture = handler
             var taps = 0
             fun render(setting: SplitLayoutConfig, widthDp: Int = 800) {
@@ -322,7 +322,7 @@ class SplitKeyboardRenderingTest {
             parent.addView(chrome)
             chrome.showPointerLocation = showPointers
             chrome.setSplitLayout(config)
-            chrome.onSplitBlankAreaGesture = { event ->
+            chrome.onSplitBlankAreaGesture = ImeChromeView.SplitGesture { event ->
                 events += event.action to List(event.pointerCount) { event.getPointerId(it) }
             }
             val page = KeyboardLayout("Two layers", listOf(RowLayout(1f, listOf(KeySlot(1f, "a")))), split = config)
@@ -351,6 +351,70 @@ class SplitKeyboardRenderingTest {
 
         val secondDown = MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
         val secondUp = MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+    }
+
+    @Test fun blankStartWinsEvenWhenAChildWouldConsumeDownBeforeTheKeyboardHost() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            with(MultiTouch()) {
+                val body = chrome.keyboardHost.parent as FrameLayout
+                val intercepted = mutableListOf<Int>()
+                val blocker = View(context).apply {
+                    setOnTouchListener { _, event -> intercepted.add(event.actionMasked) }
+                }
+                body.addView(blocker)
+                blocker.layout(0, 0, body.width, body.height)
+                send(MotionEvent.ACTION_DOWN, 3 to 400)
+                send(MotionEvent.ACTION_MOVE, 3 to 180)
+                send(MotionEvent.ACTION_UP, 3 to 180)
+                assertEquals(listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP),
+                    events.map { it.first })
+                assertTrue(intercepted.isEmpty())
+                assertTrue(chrome.currentPointers.isEmpty())
+                assertFalse(chrome.pointerPaths.getValue(3).isEmpty)
+                assertEquals(0, taps)
+
+                // The same location on another panel must still go through ordinary dispatch.
+                chrome.showPanel(ImeChromeView.Panel.PAGES)
+                send(MotionEvent.ACTION_DOWN, 3 to 400)
+                send(MotionEvent.ACTION_UP, 3 to 400)
+                assertEquals(listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP), intercepted)
+                assertEquals(3, events.size)
+            }
+        }
+    }
+
+    @Test fun onlyVisibleKeyboardGapsStartGesturesAndCoordinatesAreLocalToTheHost() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            with(MultiTouch()) {
+                val host = chrome.keyboardHost
+                val page = KeyboardLayout("Unassigned", listOf(RowLayout(1f, listOf(KeySlot(1f, "")))), split = config)
+                KeyboardRenderer.render(context, host, page, host.height, Color.WHITE)
+                measure(parent, parent.width, parent.height)
+                val row = host.getChildAt(0) as ViewGroup
+                val key = row.getChildAt(0)
+                val gap = row.left + key.right
+                val top = (host.parent as View).top + host.top
+                val starts = mutableListOf<Pair<Float, Float>>()
+                chrome.onSplitBlankAreaGesture = ImeChromeView.SplitGesture { event ->
+                    if (event.actionMasked == MotionEvent.ACTION_DOWN) starts += event.x to event.y
+                }
+                fun touch(x: Int, y: Int) {
+                    val now = SystemClock.uptimeMillis()
+                    for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                        val event = MotionEvent.obtain(now, now, action, x.toFloat(), y.toFloat(), 0)
+                        try { parent.dispatchTouchEvent(event) } finally { event.recycle() }
+                    }
+                }
+                touch(gap, 1) // Toolbar
+                touch(gap, top - 1) // Candidate strip
+                touch(gap - 1, top + 1) // Last pixel of the unassigned key
+                touch(gap, top + host.height) // Below the keyboard
+                assertTrue(starts.isEmpty())
+                touch(gap, top)
+                touch(gap, top + 10)
+                assertEquals(listOf(gap.toFloat() to 0f, gap.toFloat() to 10f), starts)
+            }
+        }
     }
 
     @Test fun blankStartKeepsBothPointersAcrossKeysAndEitherLiftOrder() {

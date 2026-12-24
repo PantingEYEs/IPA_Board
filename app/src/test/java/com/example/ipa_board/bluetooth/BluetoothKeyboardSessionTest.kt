@@ -127,6 +127,31 @@ class BluetoothKeyboardSessionTest {
         assertEquals(1, radio.mouseReports.size)
     }
 
+    @Test fun heldMouseButtonReleasesOnTheOriginalTargetWhenItsLeaseEnds() {
+        val interruptions = listOf<(BluetoothKeyboardSession) -> Unit>(
+            { it.selectMouse("editor", null) },
+            { it.selectMouse("different", host.address) },
+            { it.setInputEnabled(false) },
+            { it.stop() }
+        )
+        for (interrupt in interruptions) {
+            val fixture = Fixture()
+            val radio = fixture.connected(host)
+            val session = fixture.session
+            session.selectMouse("editor", host.address)
+            val target = requireNotNull(session.mouseTarget("editor"))
+            assertTrue(target.send(HidMouseReport.input(HidMouseReport.LEFT)))
+            session.selectMouse("editor", host.address)
+            assertTrue(target.send(HidMouseReport.input(HidMouseReport.LEFT, x = 15)))
+            interrupt(session)
+            assertEquals(3, radio.mouseReports.size)
+            assertEquals(host, radio.mouseReports.last().host)
+            assertArrayEquals(ByteArray(4), radio.mouseReports.last().bytes)
+            assertFalse(target.send(HidMouseReport.input()))
+            assertEquals(3, radio.mouseReports.size)
+        }
+    }
+
     @Test fun bootModeAndRejectedMouseReportsDoNotDisableTyping() {
         val f = Fixture()
         val radio = f.connected(host)

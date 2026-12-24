@@ -32,11 +32,17 @@ class ImeChromeView(
 ) : LinearLayout(context) {
     enum class Panel { KEYBOARD, CANDIDATES, CLIPBOARD, PAGES, EMOJI, KAOMOJI, CALCULATOR, ENGINE_DASHBOARD }
     private var splitLayout = SplitLayoutConfig()
-    private var activeBlankAreaGesture: ((MotionEvent) -> Unit)? = null
+    internal fun interface SplitGesture {
+        operator fun invoke(event: MotionEvent)
+        // A tap may still be waiting for another DOWN after the first finger lifted.
+        fun cancelPendingTap() {}
+    }
+
+    private var activeBlankAreaGesture: SplitGesture? = null
     private var blankAreaGestureDownTime = 0L
 
     /** Receives a gesture that begins on the blank Split surface, in keyboard-local coordinates. */
-    internal var onSplitBlankAreaGesture: ((MotionEvent) -> Unit)? = null
+    internal var onSplitBlankAreaGesture: SplitGesture? = null
         set(value) {
             if (field === value) return
             cancelSplitBlankAreaGesture("listenerChanged")
@@ -45,15 +51,14 @@ class ImeChromeView(
 
     val keyboardHost: LinearLayout = object : LinearLayout(context) {
         init { orientation = VERTICAL }
-        private val keyTouches = SplitKeyTouches(this)
         private var keySequence = false
-        private fun splitActive() = panel == Panel.KEYBOARD &&
-            splitLayout.isActive(width / resources.displayMetrics.density.toDouble())
 
         override fun dispatchTouchEvent(event: MotionEvent): Boolean {
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                RouteTiming.stage("host")
                 keySequence = splitActive()
+                if (keySequence && splitLayout.allowBlankAreaGestures && onSplitBlankAreaGesture != null) {
+                    RouteTiming.stage("host")
+                }
             }
             return if (keySequence) keyTouches.dispatch(event) { super.dispatchTouchEvent(it) }
                 else super.dispatchTouchEvent(event)
@@ -70,28 +75,11 @@ class ImeChromeView(
             super.onSizeChanged(w, h, oldw, oldh)
             cancelSplitBlankAreaGesture("resized")
         }
-
-        override fun onTouchEvent(event: MotionEvent): Boolean {
-            // Child keys receive DOWN first. Only unclaimed touches reach the keyboard surface.
-            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                // No key claimed the first finger. Keep the entire gesture on the surface.
-                RouteTiming.stage("outsideSplit")
-                keySequence = false
-                cancelSplitBlankAreaGesture("newDown")
-                if (splitLayout.allowBlankAreaGestures && splitActive()) {
-                    RouteTiming.stage(if (onSplitBlankAreaGesture == null) "noHandler" else "blank")
-                    activeBlankAreaGesture = onSplitBlankAreaGesture
-                    blankAreaGestureDownTime = event.downTime
-                }
-            }
-            val handler = activeBlankAreaGesture ?: return super.onTouchEvent(event)
-            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
-                activeBlankAreaGesture = null
-            }
-            handler(event)
-            return true
-        }
     }
+    private val keyTouches = SplitKeyTouches(keyboardHost)
+    private val keyboardBounds = Rect()
+    // After a synthetic cancel, consume the tail without handing it to another control.
+    private var ownsBlankStream = false
     private val body = FrameLayout(context)
     private val overlay = LinearLayout(context).apply { orientation = VERTICAL }
     private val candidateRow = LinearLayout(context)
@@ -238,6 +226,7 @@ class ImeChromeView(
                     event.rawY >= statusBounds.top && event.rawY < statusBounds.bottom
             }
             if (trackingStatusTouch) {
+                RouteTiming.stage("status")
                 // Keep the tapped Quick Paste item even if the displayed action changes during the delay.
                 pendingStatusClick = if (statusTitle === status) onStatusClick else { { statusTitle.performClick() } }
             }
@@ -258,7 +247,57 @@ class ImeChromeView(
         splitLayout = config
     }
 
+    private fun splitActive() = panel == Panel.KEYBOARD &&
+        splitLayout.isActive(keyboardHost.width / resources.displayMetrics.density.toDouble())
+
+    /** Decide ownership on the first DOWN, before any child can take a Split gap. */
+    private fun dispatchBlankAreaTouch(event: MotionEvent): Boolean {
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) {
+            val handler = onSplitBlankAreaGesture
+            if (handler == null) {
+                RouteTiming.stage("noHandler")
+                return false
+            }
+            if (!splitLayout.allowBlankAreaGestures || !splitActive() ||
+                body.visibility != VISIBLE || keyboardHost.visibility != VISIBLE) {
+                RouteTiming.stage("outsideSplit")
+                return false
+            }
+            keyboardBounds.set(0, 0, keyboardHost.width, keyboardHost.height)
+            offsetDescendantRectToMyCoords(keyboardHost, keyboardBounds)
+            val x = event.x - keyboardBounds.left
+            val y = event.y - keyboardBounds.top
+            if (x < 0 || x >= keyboardHost.width || y < 0 || y >= keyboardHost.height) {
+                RouteTiming.stage("outsideHost")
+                return false
+            }
+            if (keyTouches.hitsKey(x, y)) {
+                RouteTiming.stage("key")
+                return false
+            }
+            RouteTiming.stage("blank")
+            ownsBlankStream = true
+            activeBlankAreaGesture = handler
+            blankAreaGestureDownTime = event.downTime
+        }
+        if (!ownsBlankStream) return false
+        val handler = activeBlankAreaGesture
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            ownsBlankStream = false
+            activeBlankAreaGesture = null
+        }
+        if (handler != null) {
+            // Preserve all pointer IDs and historical samples in keyboard-local coordinates.
+            val local = MotionEvent.obtain(event)
+            local.offsetLocation(-keyboardBounds.left.toFloat(), -keyboardBounds.top.toFloat())
+            try { handler(local) } finally { local.recycle() }
+        }
+        return true
+    }
+
     private fun cancelSplitBlankAreaGesture(reason: String) {
+        onSplitBlankAreaGesture?.cancelPendingTap()
         val handler = activeBlankAreaGesture ?: return
         RouteTiming.exit(reason)
         activeBlankAreaGesture = null
@@ -677,6 +716,10 @@ class ImeChromeView(
 
     internal var timingRemoteEditor = false
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            if (activeBlankAreaGesture != null) cancelSplitBlankAreaGesture("newDown")
+            ownsBlankStream = false
+        }
         RouteTiming.input(ev, timingRemoteEditor || onSplitBlankAreaGesture != null)
         if (showPointerLocation) {
             val action = ev.actionMasked
@@ -723,7 +766,9 @@ class ImeChromeView(
             }
             invalidate()
         }
-        val consumed = handleStatusTouch(ev) || super.dispatchTouchEvent(ev)
+        val blank = dispatchBlankAreaTouch(ev)
+        if (!blank && ev.actionMasked == MotionEvent.ACTION_DOWN) onSplitBlankAreaGesture?.cancelPendingTap()
+        val consumed = blank || handleStatusTouch(ev) || super.dispatchTouchEvent(ev)
         if (ev.actionMasked == MotionEvent.ACTION_UP) RouteTiming.finish("up")
         if (ev.actionMasked == MotionEvent.ACTION_CANCEL) RouteTiming.finish("cancel")
         return consumed
